@@ -184,7 +184,7 @@ WiFiServer lprServer(LPR_PORT);
 WebServer configServer(80); // теперь работает ПОСТОЯННО — и AP-настройка, и статус-портал
 Preferences prefs;
 bool airprintEnabled = true;
-String mobileProfile = "auto", mobileDuplex = "auto";
+String mobileProfile = "auto", mobileDuplex = "auto", mobileLanguage = "auto";
 Adafruit_NeoPixel pixel(RGB_LED_COUNT, RGB_LED_PIN, NEO_GRB + NEO_KHZ800);
 
 #if ENABLE_OLED_DISPLAY
@@ -964,7 +964,17 @@ void refreshMobilePrintProfile() {
   bool color = mobileProfile == "color" || (mobileProfile == "auto" && cp);
   bool duplex = mobileDuplex == "on" || (mobileDuplex == "auto" &&
     (model.indexOf("p2015") >= 0 || model.indexOf("cp2025dn") >= 0 || model.indexOf("cp2025d") >= 0));
-  mobileIpp.configure(airprintEnabled, color, duplex, actualModel.c_str(), printerDeviceId.c_str());
+  static String cachedLanguageId;
+  static printerdiscovery::Languages capabilities;
+  if(cachedLanguageId!=printerDeviceId) {
+    cachedLanguageId=printerDeviceId;
+    capabilities=printerdiscovery::languagesFromId(printerDeviceId.c_str());
+  }
+  auto language=printerdiscovery::selectOutputLanguage(capabilities,mobileLanguage.c_str());
+  // PCL5 remains the preferred legacy backend; no manufacturer restriction.
+  // PCL5c explicitly declares color; generic color support is a user setting.
+  if(mobileProfile=="auto" && capabilities.pcl5c) color=true;
+  mobileIpp.configure(airprintEnabled, color, duplex, actualModel.c_str(), printerDeviceId.c_str(), language, capabilities.pjl);
 }
 
 void handleAirPrintSettings() {
@@ -973,15 +983,25 @@ void handleAirPrintSettings() {
     "<style>body{background:#121820;color:#dfe8ef;font:16px system-ui;max-width:560px;margin:32px auto;padding:16px}a{color:#8ed0ff}label{display:block;margin:20px 0}select,button{padding:10px;font:inherit}</style>"
     "<a href='/'>← Dashboard / Панель</a><h1>AirPrint / IPP</h1><form action='/airprint' method='POST'><label><input type='checkbox' name='air' value='1' ";
   if (airprintEnabled) page += "checked";
-  page += "> AirPrint (URF / Bonjour)</label><label>Printer / Принтер<br><select name='profile'>";
+  page += "> AirPrint (URF / Bonjour)</label><label>Color mode / Цветность<br><select name='profile'>";
   for (const char* v : {"auto", "mono", "color"}) {
     page += "<option value='" + String(v) + "'";
     if (mobileProfile == v) page += " selected";
     page += ">";
-    page += strcmp(v,"auto")==0 ? "Auto / Авто" : strcmp(v,"mono")==0 ? "PCL mono / Ч-б" : "HP CP2025 RGB";
+    page += strcmp(v,"auto")==0 ? "Auto / Авто" : strcmp(v,"mono")==0 ? "Monochrome / Ч-б" : "Color / Цветной";
     page += "</option>";
   }
-  page += "</select></label><label>Duplex / Дуплекс<br><select name='duplex'>";
+  page += "</select></label><label>Output language / Язык печати IPP<br><select name='language'>";
+  for(const char* v : {"auto","pcl5","pcl6","ps"}) {
+    page += "<option value='" + String(v) + "'";
+    if(mobileLanguage==v) page += " selected";
+    page += ">";
+    page += strcmp(v,"auto")==0 ? "Auto (PCL 5 > PCL XL > PS)" : strcmp(v,"pcl5")==0 ? "PCL 5" : strcmp(v,"pcl6")==0 ? "PCL XL (PCL 6)" : "PostScript";
+    page += "</option>";
+  }
+  page += "</select><br>Active / Выбран: " + String(mobileprint::outputLanguageName(mobileIpp.outputLanguage())) +
+    "<br><small>Auto uses USB command set. If none is detected, select a supported language manually. / Авто по USB; если язык не найден, выберите поддерживаемый вручную.</small></label><label>Duplex / Дуплекс<br><select name='duplex'>";
+
   for (const char* v : {"auto", "off", "on"}) {
     page += "<option value='" + String(v) + "'";
     if (mobileDuplex == v) page += " selected";
@@ -992,6 +1012,20 @@ void handleAirPrintSettings() {
   page += "</select></label><button>Save / Сохранить</button></form>"
     "<h2>Printer diagnostics / Диагностика</h2><p>USB status is polled automatically. PJL can wake the printer.</p>"
     "<form action='/printer-pjl' method='POST'><button>PJL status / Опросить PJL</button></form>";
+  auto langs=printerdiscovery::languagesFromId(printerDeviceId.c_str());
+  String langList=String(langs.declared.c_str());
+  langList.replace("&","&amp;"); langList.replace("<","&lt;"); langList.replace(">","&gt;");
+  page += "<h3>Printer languages / Языки принтера (IEEE 1284)</h3><p style='overflow-wrap:anywhere'>" + (langList.length()?langList:String("Unknown / Нет данных")) + "</p>";
+  page += "<p>PCL 5: ";
+  if(langs.pcl5) page += "Declared / Заявлен";
+  else if(langs.pcl) page += "PCL, version unspecified / Версия не указана";
+  else if(langs.declared.empty()) page += "Unknown / Нет данных";
+  else page += "Not declared / Не заявлен";
+  page += "</p><p>PCL XL / PCL 6: ";
+  page += langs.pclXL ? "Declared / Заявлен" : langs.declared.empty() ? "Unknown / Нет данных" : "Not declared / Не заявлен";
+  page += "<br>PostScript: ";
+  page += langs.postscript ? "Declared / Заявлен" : langs.declared.empty() ? "Unknown / Нет данных" : "Not declared / Не заявлен";
+  page += "</p><p>Reported capabilities only; Raster compatibility requires a print test. / Данные принтера; совместимость языка проверяется печатью.</p>";
   String id=printerDeviceId; id.replace("&","&amp;"); id.replace("<","&lt;"); id.replace(">","&gt;");
   page += "<h3>IEEE 1284 Device ID</h3><pre style='white-space:pre-wrap;overflow-wrap:anywhere'>" + (id.length()?id:String("Unavailable / Нет данных")) + "</pre></html>";
   configServer.send(200, "text/html; charset=utf-8", page);
@@ -1000,13 +1034,13 @@ void handleAirPrintSettings() {
 void handleAirPrintSave() {
   if (!requirePortalAuth()) return;
   if (mobileIpp.busy() || printerIsBusyPrinting) { configServer.send(409, "text/plain", "Print job active"); return; }
-  String p = configServer.arg("profile"), d = configServer.arg("duplex");
-  if (!(p == "auto" || p == "mono" || p == "color") || !(d == "auto" || d == "off" || d == "on")) {
+  String p = configServer.arg("profile"), d = configServer.arg("duplex"), lang = configServer.arg("language");
+  if (!(p == "auto" || p == "mono" || p == "color") || !(d == "auto" || d == "off" || d == "on") || !(lang=="auto" || lang=="pcl5" || lang=="pcl6" || lang=="ps")) {
     configServer.send(400, "text/plain", "Bad settings"); return;
   }
-  airprintEnabled = configServer.hasArg("air"); mobileProfile = p; mobileDuplex = d;
+  airprintEnabled = configServer.hasArg("air"); mobileProfile = p; mobileDuplex = d; mobileLanguage=lang;
   prefs.begin("mobileprint", false);
-  prefs.putBool("air", airprintEnabled); prefs.putString("profile", p); prefs.putString("duplex", d); prefs.end();
+  prefs.putBool("air", airprintEnabled); prefs.putString("profile", p); prefs.putString("duplex", d); prefs.putString("language",lang); prefs.end();
   refreshMobilePrintProfile();
   configServer.sendHeader("Location", "/airprint"); configServer.send(303);
 }
@@ -1026,6 +1060,13 @@ void handleApiStatus() {
   j += "\"product\":\"" + jsonEscape(printerProduct) + "\",";
   j += "\"serial\":\"" + jsonEscape(printerSerial) + "\",";
   j += "\"deviceId\":\"" + jsonEscape(printerDeviceId) + "\",";
+  auto langs=printerdiscovery::languagesFromId(printerDeviceId.c_str());
+  j += "\"languages\":\"" + jsonEscape(String(langs.declared.c_str())) + "\",";
+  j += "\"ippLanguageSetting\":\"" + jsonEscape(mobileLanguage) + "\",";
+  j += "\"ippOutputLanguage\":\"" + String(mobileprint::outputLanguageName(mobileIpp.outputLanguage())) + "\",";
+  j += "\"pcl5Declaration\":\"" + String(langs.pcl5Declaration()) + "\",";
+  j += "\"pclXLDeclared\":" + String(langs.pclXL?"true":"false") + ",";
+  j += "\"postscriptDeclared\":" + String(langs.postscript?"true":"false") + ",";
   j += "\"portStatus\":" + String(usbPortStatus) + ",";
   j += "\"pjlRaw\":\"" + jsonEscape(lastPrinterStatusRaw) + "\"";
   j += "},";
@@ -1781,6 +1822,12 @@ void readPrinterDeviceId() {
   if(!printerReady||printerAddress!=addr)return;
   if(ok)printerDeviceId=String(printerdiscovery::deviceId(raw,got).c_str());
   Serial.printf("[USB] IEEE1284 Device ID: %s\n",printerDeviceId.c_str());
+  {
+    auto langs=printerdiscovery::languagesFromId(printerDeviceId.c_str());
+    Serial.printf("[USB] Languages (declared): %s | PCL5: %s | PCL XL: %s | PS: %s\n",
+                  langs.declared.empty() ? "unknown" : langs.declared.c_str(),
+                  langs.pcl5Declaration(), langs.pclXL?"yes":"not declared", langs.postscript?"yes":"not declared");
+  }
 }
 
 void checkPrinterStatusPeriodic() {
@@ -2191,7 +2238,7 @@ void setup() {
   prefs.begin("mobileprint", true);
   airprintEnabled = prefs.getBool("air", true);
   mobileProfile = prefs.getString("profile", "auto");
-  mobileDuplex = prefs.getString("duplex", "auto"); prefs.end();
+  mobileDuplex = prefs.getString("duplex", "auto"); mobileLanguage=prefs.getString("language","auto"); prefs.end();
   refreshMobilePrintProfile();
   loadWifiCredentials();
   loadUiLanguage(); // читаем сохранённый язык интерфейса (по умолчанию — русский)

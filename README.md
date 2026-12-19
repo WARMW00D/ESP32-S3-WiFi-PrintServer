@@ -5,7 +5,7 @@
 
 > **AirPrint / IPP**: URF and PWG Raster, CP2025 RGB/mono, PCL Mode 2/3, IEEE1284 identity and USB GET_PORT_STATUS. S3 1.3.2 was physically tested with CP2025; the shared later implementation was tested on C6 including Windows IPP. S3 1.3.6 USB identity and Windows TCP/IP discovery were verified in a live capture; full release regression testing and Apple client verification remain pending. [Test instructions](AIRPRINT_TEST.md).
 
-**Version 1.3.6**
+**Version 1.3.8**
 
 [Русская версия](README_ru.md)
 
@@ -36,10 +36,10 @@ The ESP32 exposes a driverless IPP print endpoint with Bonjour (mDNS) discovery 
 
 1. Connect the USB printer to the print server and connect the Apple device to the same Wi-Fi/LAN.
 2. Open the print server web portal → **AirPrint / IPP** (`http://BOARD_IP/airprint`).
-3. Enable **AirPrint (URF / Bonjour)**. Leave the printer profile on **Auto**, or choose **HP CP2025 RGB** for tested color printing. Select duplex only if the physical printer supports it, then click **Save**.
+3. Enable **AirPrint (URF / Bonjour)**. Set **Output language → Auto** or choose PCL 5, PCL XL, or PostScript supported by your printer. Set color and duplex according to the actual printer, then save.
 4. On iPhone/iPad, open a document or photo, choose **Share → Print → Printer**, then select the detected printer model. On macOS, use **System Settings → Printers & Scanners → Add Printer** and select AirPrint if offered. No printer-specific driver is required for the AirPrint path.
 
-The endpoint is `ipp://BOARD_IP:631/ipp/print`. Supported formats are `image/urf` (when AirPrint is enabled) and `image/pwg-raster`. The client renders the document; the ESP32 converts raster rows to PCL 5. The connected printer must support the PCL 5 commands used by the selected profile; support is not limited to HP, but compatibility with other models is unverified. A4, 300/600 dpi, black-and-white and CP2025 RGB color are supported within the configured profile. No native PDF/JPEG interpreter, Apple certification, or universal printer compatibility is claimed.
+The endpoint is `ipp://BOARD_IP:631/ipp/print`. Input formats are `image/urf` (when enabled) and `image/pwg-raster`. The client renders the document; the ESP32 streams PCL 5, PCL XL (PCL 6) or PostScript (Level 2+) to the USB printer. A4 300/600 dpi, monochrome and RGB color are available subject to the selected printer capabilities. No native PDF/JPEG interpreter, Apple certification, or universal compatibility is claimed.
 
 **Verification without an iPhone:** from the sketch directory, substitute the board IP:
 
@@ -55,11 +55,11 @@ The URF protocol, Bonjour discovery, monochrome/color output and streaming were 
 ## Android printing (IPP)
 
 The new endpoint `ipp://BOARD_IP:631/ipp/print` accepts **PWG Raster** and
-converts scanlines into PCL 5 for **HP LaserJet P2015 and Color LaserJet CP2025**. It advertises
+converts scanlines into PCL 5, PCL XL or PostScript according to the USB command set or manual setting. It advertises
 `_ipp._tcp` via mDNS. Printing via Android Default Print Service and HP Print Service Plugin
 has been verified; no Mopria or IPP Everywhere certification is claimed.
 
-Current scope: **A4 portrait, 300/600 dpi (600 default), monochrome or CP2025 RGB, simplex or HP P2015d duplex, one copy, one active job**,
+Current scope: **A4 portrait, 300/600 dpi (600 default), monochrome or RGB, simplex or supported duplex, one copy, one active job**,
 including multi-page documents. Supported PWG types are `black_1`,
 `sgray_1`, `sgray_8` and `srgb_8` (color profile), with ordered dithering for gray and 6.35 mm margins.
 
@@ -100,14 +100,34 @@ cannot retract pages already sent or printed. A completed IPP job means the
 USB transfer succeeded, not that physical paper output was confirmed.
 The portal password does not protect port 631.
 
+## Printer languages (USB diagnostics)
+
+The portal shows the printer's own IEEE 1284 command set (CMD/COMMAND SET) on the dashboard and the AirPrint / IPP settings page. The API `/api/status` also exposes `languages`, `pcl5Declaration`, `pclXLDeclared` and `postscriptDeclared`. This is a passive reading of the USB identity already retrieved at enumeration, with no additional PJL query or print job.
+
+Auto uses **PCL 5 → PCL XL → PostScript**, from IEEE 1284 CMD/COMMAND SET. Bare PCL is a legacy PCL 5 candidate (its version is unspecified). If no suitable token exists, IPP reports unavailable until manual selection. An example declared command set is `CMD:PJL,PML,PCLXL,POSTSCRIPT,PCL;`; this triggers PCL 5. USB declarations do not guarantee physical compatibility.
+
+To verify PCL XL and PostScript printing, create separate Windows Standard TCP/IP RAW 9100 queues with the matching manufacturer's PCL 6 / PS drivers and print a test page. Do not replace the Microsoft IPP Class Driver in an existing IPP queue.
+
+Read the current printer identity without reflashing: `python tools/printer_languages.py BOARD_IP` (add `--auth` if the portal is password-protected).
+
+
+
+### IPP output language
+
+On the AirPrint / IPP settings page select Auto, PCL 5, PCL XL or PostScript independently of printer manufacturer. The selected language is shown on that page, in `/api/status` (`ippOutputLanguage`, `ippLanguageSetting`) and in the job log. Choose color/duplex manually when autodetection is incomplete. Auto does not perform test printing; unsupported/unknown languages stop IPP jobs without sending printer data.
+
+PCL 5 unchanged: adaptive Mode 2/3 (RGB), Mode 2 (monochrome). PCL XL class 1.1 uses per-row RLE or uncompressed data, PostScript Level 2 uses RunLengthDecode/ASCII85. All stream rows with bounded memory. PCL XL jobs must use a consistent resolution; All three shared IPP encoders were physically tested on C6 0.2.7 with matching 600 dpi color pages. S3 1.3.8 target rebuild and regression testing of the new encoders remain pending; earlier S3 IPP and RAW printing were tested. PCL XL and PS may be substantially slower than PCL 5 for color images. RAW 9100 / LPR 515 are unchanged.
+
+To test a new encoder, select its language in the portal and run `python tools/airprint_pdf.py BOARD_IP test.pdf --dpi 600`; add `--color` for RGB. Repeat for each language. The native RAW test `tools/printer_language_smoke.py` verifies printer language support but does not exercise IPP encoders. Host tests: `bash tests/run.sh` and `bash tests/run_raster_languages.sh` (Ghostscript optional for PS interpreter check).
+
 ## Windows printing — automatic IPP or manufacturer driver
 
-**Driverless IPP (for compatible PCL 5 printers)**
+**Driverless IPP (for compatible printers)**
 
 1. Connect the USB printer and the PC to the same trusted LAN.
 2. In Windows Settings → Printers & scanners → Add device, select the USB printer's detected model (e.g. HP Color LaserJet CP2025). The mDNS hostname of the bridge is unchanged.
 3. Windows may take some time to install **Microsoft IPP Class Driver**. The printer properties may show that driver as the model; this is normal. Color, A4 and 300/600 dpi come from IPP capabilities.
-4. Print the bundled [test.pdf](test.pdf). The firmware converts PWG Raster / URF to PCL 5; no printer-specific driver is required for this mode. The printer must support the PCL 5 commands used by the selected profile (PCL 5e for monochrome or compatible PCL 5c color). This is not restricted to HP, but other models and emulations need individual testing. PCL XL-only, PostScript-only and host-based printers are not supported by this raster converter.
+4. Print the bundled [test.pdf](test.pdf). PWG Raster / URF are converted to the configured native printer language. No printer-specific driver is required for this mode, but the printer must accept the emitted raster commands. Host-based proprietary or unsupported printer languages still require a matching driver via RAW/LPR.
 
 **Manufacturer's printer driver (optional, RAW port 9100)**
 

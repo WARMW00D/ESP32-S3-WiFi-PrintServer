@@ -1,51 +1,10 @@
-# Local IPP testing: HP P2015 + Poco X7 Pro
+# Local print-server testing — 1.3.8
 
-Experimental build, not yet tested on physical printer/phone hardware.
-No changes have been published to GitHub.
+This is a source release, with no bundled firmware binaries. All three shared IPP encoders were physically tested on C6 0.2.7 with matching 600 dpi color pages. S3 1.3.8 target rebuild and regression testing of the new encoders remain pending; earlier S3 IPP and RAW printing were tested.
 
-1. Open `ESP32-S3-PrintServer.ino` with all three new headers beside it.
-2. Use Arduino-ESP32 3.3.10, the hardware settings in README and partition
-   **16M Flash (3MB APP/9.9MB FATFS)**. Verified library copies are in `dependencies/libraries`;
-   copy them to your Arduino Sketchbook libraries folder if needed.
-3. S3 binary: N16R8 / OPI PSRAM / OLED enabled. C6 binary: 4 MB / OLED off.
-4. Connect phone and ESP32 to the same Wi-Fi network, or use the ESP32 AP.
-5. Enable Android Default Print Service or try Mopria, select HP P2015 ESP32,
-   or add the board IP manually: `ipp://BOARD_IP:631/ipp/print`.
-6. Print `tests/test-page.pdf`: A4 portrait, mono, simplex, one copy, normal
-   quality. Check text, grayscale, page order, 10 mm frame and 100 mm line.
-
-Firmware files and checksums are in `firmware`. Full image flashing:
-
-```text
-python -m pip install esptool
-python -m esptool --chip esp32s3 --port COM5 write-flash 0x0 firmware/full-flash.bin
-```
-
-Replace COM5 with the actual port. The full image overwrites settings/NVS,
-so configure Wi-Fi again. Application-only `application.bin` at `0x10000`
-requires an already-matching partition table. Arduino IDE upload is recommended
-for the first test.
-
-Diagnostics (Python standard library; each `--print` sends one physical page):
-
-```text
-python tools/ipp_smoke.py BOARD_IP
-python tools/ipp_smoke.py BOARD_IP --print
-python tools/ipp_smoke.py BOARD_IP --print --chunked
-```
-
-Save 115200-baud Serial logs including `[IPP]` and `[USB]` and screenshots if
-Android cannot discover or print. USB transfer success does not confirm physical
-paper output. Cancellation cannot retract printed pages. IPP is not protected
-by the portal password. RAW/LPR remain available but their legacy handlers still
-block the loop while printing.
-
-Scope: full-page A4 portrait, 600 dpi by default (300 dpi also supported), mono, one copy, one active job;
-PWG black_1/sgray_1/sgray_8. HP P2015d supports one-sided and automatic duplex
-(two-sided-long-edge/two-sided-short-edge). No native PDF/JPEG, AirPrint, Bluetooth,
-or Mopria/IPP Everywhere certification; Android rasterizes documents.
-
-Validation: full firmware compilation, ASan/UBSan host tests and independent
-3-page libcups-generated PWG input. To rerun on Linux: `bash tests/run.sh`,
-then optionally `python tests/cups_fixture.py /tmp/cups.pwg` and
-`bash tests/run.sh /tmp/cups.pwg`. Dependency versions/FQBN: `BUILD_INFO.json`.
+1. Open the sketch with its adjacent headers in Arduino IDE; follow the board/core/library settings in [README](README.md).
+2. Connect the USB printer and join the same network. Check the detected IEEE 1284 command set on the dashboard.
+3. Enable IPP/AirPrint; choose Auto or a supported language, color and duplex according to the actual printer.
+4. Discover the printer or use `ipp://BOARD_IP:631/ipp/print`. Follow [AirPrint testing](AIRPRINT_TEST.md) and [language tests](MULTILANG_TEST.md).
+5. Separately verify RAW 9100 and LPR 515 with a compatible manufacturer driver. Do not change the driver of an existing IPP queue.
+6. For troubleshooting enable `PRINTSERVER_DEBUG=1`; default is 0.
