@@ -3,7 +3,7 @@
 > **Quiet diagnostics:** USB GET_PORT_STATUS instead of background PJL. Manual PJL available in AirPrint/IPP settings. [Test instructions](AIRPRINT_TEST.md).
 
 
-> **AirPrint / IPP**: URF and PWG Raster, CP2025 RGB/mono, PCL Mode 2/3, IEEE1284 identity and USB GET_PORT_STATUS. S3 1.3.2 was physically tested with CP2025; the shared later implementation was tested on C6 including Windows IPP. S3 1.3.6 USB identity and Windows TCP/IP discovery were verified in a live capture; full release regression testing and Apple client verification remain pending. [Test instructions](AIRPRINT_TEST.md).
+> **AirPrint / IPP**: URF and PWG Raster, RGB/mono on compatible printers, PCL Mode 2/3, IEEE1284 identity and USB GET_PORT_STATUS. S3 1.3.2 was tested with a physical USB printer; the shared later implementation was tested on C6 including Windows IPP. S3 1.3.6 USB identity and Windows TCP/IP discovery were verified in a live capture; full release regression testing and Apple client verification remain pending. [Test instructions](AIRPRINT_TEST.md).
 
 **Version 1.3.8**
 
@@ -50,7 +50,7 @@ python tools/airprint_smoke.py 192.168.1.100
 python tools/airprint_pdf.py 192.168.1.100 test.pdf --color --dpi 600
 ```
 
-The URF protocol, Bonjour discovery, monochrome/color output and streaming were tested using PC scripts and a physical CP2025 on earlier test builds. Apple iOS/iPadOS/macOS printing itself has **not yet been verified on Apple hardware**. See [AIRPRINT_TEST.md](AIRPRINT_TEST.md) for troubleshooting and detailed limitations.
+The URF protocol, Bonjour discovery, monochrome/color output and streaming were tested using PC scripts and a physical USB printer on earlier test builds. Apple iOS/iPadOS/macOS printing itself has **not yet been verified on Apple hardware**. See [AIRPRINT_TEST.md](AIRPRINT_TEST.md) for troubleshooting and detailed limitations.
 
 ## Android printing (IPP)
 
@@ -125,7 +125,7 @@ To test a new encoder, select its language in the portal and run `python tools/a
 **Driverless IPP (for compatible printers)**
 
 1. Connect the USB printer and the PC to the same trusted LAN.
-2. In Windows Settings → Printers & scanners → Add device, select the USB printer's detected model (e.g. HP Color LaserJet CP2025). The mDNS hostname of the bridge is unchanged.
+2. In Windows Settings → Printers & scanners → Add device, select the USB printer's detected model. The mDNS hostname of the bridge is unchanged.
 3. Windows may take some time to install **Microsoft IPP Class Driver**. The printer properties may show that driver as the model; this is normal. Color, A4 and 300/600 dpi come from IPP capabilities.
 4. Print the bundled [test.pdf](test.pdf). PWG Raster / URF are converted to the configured native printer language. No printer-specific driver is required for this mode, but the printer must accept the emitted raster commands. Host-based proprietary or unsupported printer languages still require a matching driver via RAW/LPR.
 
