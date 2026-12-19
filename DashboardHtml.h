@@ -1,4 +1,5 @@
 #pragma once
+#include "FirmwareVersion.h"
 // Keep HTML/JavaScript outside the Arduino sketch preprocessor.
 static const char DASHBOARD_HTML[] = R"HTML(
 <!DOCTYPE html>
@@ -129,7 +130,7 @@ ol b{color:#e2e8f0}
     <button class="btn btn-primary" id="o-test" onclick="testOled()" data-i18n="oledTest">-</button>
     <div class="raw" id="o-result" role="status"></div>
   </div>
-  <div class="foot">ESP32 Print Server · 1.3.8</div>
+  <div class="foot">ESP32 Print Server · )HTML" PRINTSERVER_VERSION R"HTML(</div>
 </div>
 
 <script>
