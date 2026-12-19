@@ -39,6 +39,7 @@ h1{font-size:1.35rem;font-weight:600;margin-bottom:4px}
 ol{margin:0;padding-left:18px;color:#94a3b8;font-size:.82rem;line-height:1.75}
 ol b{color:#e2e8f0}
 .foot{text-align:center;color:#475569;font-size:.76rem;margin:22px 0 8px}
+.menu-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 12px}.menu-btn,.menu-btn:visited{display:inline-block;padding:10px 14px;border:1px solid #60a5fa;border-radius:8px;background:#1d4ed8;color:#fff;text-decoration:none;font:600 .9rem system-ui;cursor:pointer}.menu-btn:hover,.menu-btn:focus-visible{background:#1e40af;outline:2px solid #93c5fd;outline-offset:2px}
 </style>
 </head>
 <body>
@@ -118,7 +119,7 @@ ol b{color:#e2e8f0}
 
   <div class="card" style="margin-top:14px">
     <h2>Android / iOS · IPP / AirPrint</h2>
-    <p><a href="/airprint">AirPrint / IPP · Settings / Настройки</a></p>
+    <div class="menu-actions"><a class="menu-btn" href="/airprint"><span data-ru='AirPrint / IPP — Настройки'>AirPrint / IPP — Settings</span></a><a class="menu-btn" href="/supplies"><span data-ru='Расходники'>Supplies</span></a></div>
     <ol data-i18n-html="setupAndroid"></ol>
   </div>
   <div class="card" style="margin-top:14px">
@@ -206,6 +207,7 @@ function ups(sec){var h=Math.floor(sec/3600),m=Math.floor((sec%3600)/60),x=sec%6
 function setB(id,cls,txt){var e=$(id);e.className='badge '+cls;e.textContent=txt}
 
 function applyI18n(){
+  if(LANG==="ru")document.querySelectorAll("[data-ru]").forEach(function(e){e.textContent=e.getAttribute("data-ru");});
   document.querySelectorAll('[data-i18n]').forEach(function(el){
     var k = el.getAttribute('data-i18n');
     if (T[LANG][k]) el.textContent = T[LANG][k];

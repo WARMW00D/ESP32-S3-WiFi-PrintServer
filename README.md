@@ -5,7 +5,7 @@
 
 > **AirPrint / IPP**: URF and PWG Raster, RGB/mono on compatible printers, PCL Mode 2/3, IEEE1284 identity and USB GET_PORT_STATUS. S3 1.3.2 was tested with a physical USB printer; the shared later implementation was tested on C6 including Windows IPP. S3 1.3.6 USB identity and Windows TCP/IP discovery were verified in a live capture; full release regression testing and Apple client verification remain pending. [Test instructions](AIRPRINT_TEST.md).
 
-**Version 1.3.8**
+**Version 1.3.13**
 
 [Русская версия](README_ru.md)
 
@@ -99,6 +99,18 @@ writes and the final flush can wait for the printer.
 cannot retract pages already sent or printed. A completed IPP job means the
 USB transfer succeeded, not that physical paper output was confirmed.
 The portal password does not protect port 631.
+
+## Supplies diagnostics
+
+**USB supplies status:** HP EWS XML reported CMYK toner levels on a physical S3-connected printer. Canon PIXMA IVEC parser support is unverified on hardware; no Canon BJL/CAPT converter is included. CH375B supplies transport remains hardware-unverified. The portal uses its selected UI language and color-coded bars; estimated remaining pages are shown when reported by the printer. Partial replies are labeled, and unavailable values remain unknown. IPP/SNMP cartridge reporting is not implemented.
+
+Open /supplies or the Supplies link on the dashboard. Manual refresh reads USB only when no print job is active. HP EWS XML uses a separate vendor-specific interface FF/01/01; Canon IVEC reads the printer bulk IN without sending a command (protocol approach from [ngxson/esp32-usb-to-airprint](https://github.com/ngxson/esp32-usb-to-airprint), MIT). No background supply polling. Unknown values remain unknown. This is diagnostic support only: Canon BJL raster printing is not implemented. See [SUPPLIES_TEST.md](SUPPLIES_TEST.md).
+
+Menu previews reconstructed from the firmware UI (example data, not live device screenshots):
+
+![AirPrint / IPP](Portal-airprint-EN-preview.png)
+
+![Supplies](Portal-supplies-EN-preview.png)
 
 ## Printer languages (USB diagnostics)
 
