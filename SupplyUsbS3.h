@@ -50,7 +50,7 @@ class SupplyUsbS3 {
         if(client){usb_host_client_deregister(client);client=nullptr;}
     }
 public:
-    bool query(uint8_t addr,const supplydiag::Interface& i,std::string& raw){
+    bool query(uint8_t addr,const supplydiag::Interface& i,std::string& raw,const std::string& req){
         if(blocked)return false;
         gone=false;intf=i.number;
         usb_host_client_config_t cfg={};
@@ -62,7 +62,6 @@ public:
         claimed=true;
         if(usb_host_transfer_alloc(EWS_USB_READ_SIZE,0,&x)!=ESP_OK){close();Serial.println("[Supplies] EWS allocation failed");return false;}
         // Submit the HTTP request in one URB, as on a normal USB host.
-        const std::string req=supplydiag::request();
         if(req.size()>EWS_USB_READ_SIZE){close();return false;}
         memcpy(x->data_buffer,req.data(),req.size());
         bool ok=run(i.out,req.size(),1500)&&size_t(x->actual_num_bytes)==req.size();
@@ -71,7 +70,7 @@ public:
         uint32_t lastData=start;
         bool allFields=false;
         const char* stopReason=ok?"read limit":"request failed";
-        unsigned reads=0,zeros=0;
+        unsigned reads=0,zeros=0,zeroStreak=0;
         int transferStatus=-1;
         while(ok&&millis()-start<15000&&raw.size()<16384){
             const uint32_t idle=millis()-lastData;
@@ -89,11 +88,17 @@ public:
             }
             transferStatus=int(x->status);
             const int received=x->actual_num_bytes;
-            if(received<=0){++zeros;delay(1);continue;}
+            if(received<=0){
+                ++zeros;++zeroStreak;
+                const uint32_t pause=supplydiag::ewsBackoffMs(zeroStreak,millis()-lastData,idleLimit,millis()-start);
+                if(pause)delay(pause);
+                continue;
+            }
+            zeroStreak=0;
             if(size_t(received)>n){stopReason="invalid length";break;}
             lastData=millis();
             raw.append((const char*)x->data_buffer,received);
-            Serial.printf("[Supplies] EWS block: %d bytes, total=%u\n",received,unsigned(raw.size()));
+            if(PRINTSERVER_DEBUG)Serial.printf("[Supplies] EWS block: %d bytes, total=%u\n",received,unsigned(raw.size()));
             if(supplydiag::complete(raw,false)){stopReason="XML end";break;}
             allFields=supplydiag::hpColorFieldsComplete(raw);
         }
@@ -102,3 +107,4 @@ public:
         close();return ok&&!raw.empty();
     }
 };
+

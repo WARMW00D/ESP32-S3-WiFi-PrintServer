@@ -73,10 +73,12 @@
 #define PRINTSERVER_DEBUG 0
 #endif
 #include "MobilePrint.h"
+#include "SmartHomeBle.h"
 #include "PrinterDiscovery.h"
 #include "SupplyDiag.h"
 #include "PortalLocale.h"
 #include "SupplyUsbS3.h"
+#include "UsbStreamPolicy.h"
 #include <Preferences.h>
 #include <WebServer.h>
 #include <Adafruit_NeoPixel.h>
@@ -123,6 +125,31 @@ const bool SCAN_ONLY_MODE = false;
 
 const size_t CHUNK_SIZE = 4096;
 const uint32_t IO_TIMEOUT_MS = 10000;
+#ifndef RAW_LPR_DRAIN_BULK_IN_ON_STALL
+#define RAW_LPR_DRAIN_BULK_IN_ON_STALL 1
+#endif
+#ifndef RAW_LPR_AUTO_ZLP
+#define RAW_LPR_AUTO_ZLP 0  // 0: only terminate the final full USB packet
+#endif
+#ifndef IPP_AUTO_ZLP
+#define IPP_AUTO_ZLP 0  // same stream framing as RAW/LPR, configurable for A/B tests
+#endif
+static constexpr uint32_t STREAM_USB_STALL_MS = 30000;
+static bool streamIsIpp = false;
+static bool streamAutoZlp = false;
+static bool mobileUsbFailed = false;
+static bool mobileFlushDone = false;
+static bool mobileFlushResult = false;
+
+static bool streamUsbActive = false;
+static uint8_t streamUsbAddress = 0;
+static uint32_t streamUsbGeneration = 0;
+static WiFiClient* rawReplyClient = nullptr;
+static const char* streamName() { return streamIsIpp ? "IPP" : rawReplyClient ? "RAW" : "LPR"; }
+static bool rawReplyFailed = false;
+static bool streamWriteTimedOut = false;
+static usbstream::Tail streamTail;
+static uint32_t streamReplyBytes = 0;
 
 // ---- WiFi fallback / автонастройка ----
 const uint32_t WIFI_CONNECT_TIMEOUT_MS = 30000; // 30с на подключение
@@ -188,6 +215,7 @@ WebServer configServer(80); // теперь работает ПОСТОЯННО 
 Preferences prefs;
 bool airprintEnabled = true;
 String mobileProfile = "auto", mobileDuplex = "auto", mobileLanguage = "auto";
+bool mobileJpeg = false;
 Adafruit_NeoPixel pixel(RGB_LED_COUNT, RGB_LED_PIN, NEO_GRB + NEO_KHZ800);
 
 #if ENABLE_OLED_DISPLAY
@@ -217,6 +245,7 @@ WiFiUDP discoveryUdp;
 String printerDeviceId;
 std::vector<supplydiag::Interface> supplyInterfaces;
 supplydiag::Snapshot supplySnapshot;
+supplydiag::HpCache hpSupplyCache;
 std::string supplyRaw;
 String supplyResult="Not queried";
 uint16_t supplyVid=0;
@@ -226,6 +255,16 @@ uint32_t supplyCacheGeneration=0;
 uint32_t supplyInterfacesGeneration=0;
 void handleSupplyStatus();
 void handleSupplyRefresh();
+smarthome::Status smartStatus();
+void smartTick(bool allowUsb=true);
+void smartLoad();
+void handleSmartHome();
+void handleSmartSave();
+bool smartBle=false, smartIpp=true;
+unsigned smartSeconds=10, smartMinutes=0;
+uint32_t smartLastPoll=0;
+smarthome::Beacon smartBeacon;
+std::vector<smarthome::Marker> smartMarkers;
 void handleSupplyApi();
 SupplyUsbS3 supplyUsb;
 uint8_t activePrinterInterface=0;
@@ -992,7 +1031,7 @@ void refreshMobilePrintProfile() {
   // PCL5 remains the preferred legacy backend; no manufacturer restriction.
   // PCL5c explicitly declares color; generic color support is a user setting.
   if(mobileProfile=="auto" && capabilities.pcl5c) color=true;
-  mobileIpp.configure(airprintEnabled, color, duplex, actualModel.c_str(), printerDeviceId.c_str(), language, capabilities.pjl);
+  mobileIpp.configure(airprintEnabled, color, duplex, actualModel.c_str(), printerDeviceId.c_str(), language, capabilities.pjl, mobileJpeg);
 }
 
 void handleAirPrintSettings() {
@@ -1014,9 +1053,9 @@ void handleAirPrintSettings() {
   for(const char* v : {"auto","pcl5","pcl6","ps"}) {
     page += "<option value='" + String(v) + "'";
     if(mobileLanguage==v) page += " selected";
-    if(strcmp(v,"auto")==0) page += " data-ru='Авто (PCL 5 &gt; PCL XL &gt; PS)'";
+    if(strcmp(v,"auto")==0) page += " data-ru='Авто (PCL XL &gt; PCL 5 &gt; PS)'";
     page += ">";
-    page += strcmp(v,"auto")==0 ? "Auto (PCL 5 > PCL XL > PS)" : strcmp(v,"pcl5")==0 ? "PCL 5" : strcmp(v,"pcl6")==0 ? "PCL XL (PCL 6)" : "PostScript";
+    page += strcmp(v,"auto")==0 ? "Auto (PCL XL > PCL 5 > PS)" : strcmp(v,"pcl5")==0 ? "PCL 5" : strcmp(v,"pcl6")==0 ? "PCL XL (PCL 6)" : "PostScript";
     page += "</option>";
   }
   page += "</select><br><span data-ru='Выбран'>Active</span>: " + (mobileIpp.outputLanguage()==mobileprint::OutputLanguage::None?portalLabel("None","Не выбран"):String(mobileprint::outputLanguageName(mobileIpp.outputLanguage()))) +
@@ -1030,7 +1069,14 @@ void handleAirPrintSettings() {
     page += strcmp(v,"auto")==0 ? "Auto" : strcmp(v,"off")==0 ? "Off" : "On";
     page += "</option>";
   }
-  page += "</select></label><button class='menu-btn'><span data-ru='Сохранить'>Save</span></button></form>"
+  page += "</select></label>";
+  if(mobileprint::PwgRaster::jpegAvailable()) {
+    page += "<label><input type='checkbox' name='jpeg' value='1' ";
+    if(mobileJpeg)page += "checked";
+    page += "> <span data-ru='JPEG для цветных фото (PCL XL / PS, с потерями)'>JPEG for color photos (PCL XL / PS, lossy)</span>"
+      "<br><small><span data-ru='Качество 90, 4:4:4. По умолчанию выключено; при нехватке памяти — без потерь.'>Quality 90, 4:4:4. Off by default; lossless fallback on low memory.</span></small></label>";
+  }
+  page += "<button class='menu-btn'><span data-ru='Сохранить'>Save</span></button></form>"
     "<h2><span data-ru='Диагностика принтера'>Printer diagnostics</span></h2><p><span data-ru='Статус USB опрашивается автоматически. PJL может разбудить принтер.'>USB status is polled automatically. PJL can wake the printer.</span></p>"
     "<form action='/printer-pjl' method='POST'><button class='menu-btn'><span data-ru='Опросить PJL'>PJL status</span></button></form>"
     "<p><a class='menu-btn' href='/supplies'><span data-ru='Расходные материалы'>Supplies</span></a></p>";
@@ -1061,9 +1107,9 @@ void handleAirPrintSave() {
   if (!(p == "auto" || p == "mono" || p == "color") || !(d == "auto" || d == "off" || d == "on") || !(lang=="auto" || lang=="pcl5" || lang=="pcl6" || lang=="ps")) {
     configServer.send(400, "text/plain", "Bad settings"); return;
   }
-  airprintEnabled = configServer.hasArg("air"); mobileProfile = p; mobileDuplex = d; mobileLanguage=lang;
+  airprintEnabled = configServer.hasArg("air"); mobileProfile = p; mobileDuplex = d; mobileLanguage=lang; mobileJpeg=mobileprint::PwgRaster::jpegAvailable() && configServer.hasArg("jpeg");
   prefs.begin("mobileprint", false);
-  prefs.putBool("air", airprintEnabled); prefs.putString("profile", p); prefs.putString("duplex", d); prefs.putString("language",lang); prefs.end();
+  prefs.putBool("air", airprintEnabled); prefs.putString("profile", p); prefs.putString("duplex", d); prefs.putString("language",lang); prefs.putBool("jpeg",mobileJpeg); prefs.end();
   refreshMobilePrintProfile();
   configServer.sendHeader("Location", "/airprint"); configServer.send(303);
 }
@@ -1085,6 +1131,7 @@ void handleApiStatus() {
   j += "\"deviceId\":\"" + jsonEscape(printerDeviceId) + "\",";
   auto langs=printerdiscovery::languagesFromId(printerDeviceId.c_str());
   j += "\"languages\":\"" + jsonEscape(String(langs.declared.c_str())) + "\",";
+  j += "\"ippJpegEnabled\":" + String(mobileJpeg?"true":"false") + ",";
   j += "\"ippLanguageSetting\":\"" + jsonEscape(mobileLanguage) + "\",";
   j += "\"ippOutputLanguage\":\"" + String(mobileprint::outputLanguageName(mobileIpp.outputLanguage())) + "\",";
   j += "\"pcl5Declaration\":\"" + String(langs.pcl5Declaration()) + "\",";
@@ -1320,6 +1367,8 @@ void ensurePortalRunning() {
   configServer.on("/airprint", HTTP_GET, handleAirPrintSettings);
   configServer.on("/airprint", HTTP_POST, handleAirPrintSave);
   configServer.on("/printer-pjl", HTTP_POST, handleManualPjlStatus);
+  configServer.on("/smart-home", HTTP_GET, handleSmartHome);
+  configServer.on("/smart-home", HTTP_POST, handleSmartSave);
   configServer.on("/supplies", HTTP_GET, handleSupplyStatus);
   configServer.on("/supplies-refresh", HTTP_POST, handleSupplyRefresh);
   configServer.on("/api/supplies", HTTP_GET, handleSupplyApi);
@@ -1360,6 +1409,7 @@ void startConfigPortal() {
     checkPrinterStatusPeriodic(); // статус принтера опрашивается и без домашнего WiFi
     refreshMobilePrintProfile();
   mobileIpp.poll();
+    smartTick();
     servePrintClients();          // печать работает и через собственную точку доступа 192.168.4.1
 #if ENABLE_OLED_DISPLAY
     updateOledIp(WiFi.softAPIP().toString());
@@ -1580,14 +1630,8 @@ void onUsbDeviceConnected(const EspUsbHostDeviceInfo &device) {
     printerSerial = String(device.serial);
     printerDeviceId = ""; deviceIdPending=true;
 
-    // ВАЖНО: bulk OUT transfer, чья длина кратна максимальному размеру
-    // пакета эндпоинта (MPS), не завершается сама по себе без
-    // дополнительного zero-length пакета (ZLP) — так работает сам
-    // протокол USB. У нас CHUNK_SIZE=4096 при MPS=64 — это ровно
-    // кратно (4096 = 64*64), то есть КАЖДЫЙ полный чанк данных попадает
-    // в эту пограничную ситуацию. Включаем автоматическую отправку ZLP,
-    // чтобы библиотека сама решала эту неоднозначность.
-    usb.vendorSetAutoZlp(true);
+    // Idle/PJL use automatic ZLP; print streams temporarily select their own policy.
+    usb.vendorSetAutoZlp(true,device.address);
 
     // ВАЖНО: простой синхронный vendorWrite() внутри себя ждёт
     // подтверждения ровно 1000мс и это никак не настроить через его
@@ -1643,6 +1687,90 @@ void onUsbDeviceDisconnected(const EspUsbHostDeviceInfo &device) {
   }
 }
 
+// Do not reset the USB bus or replay an already submitted prefix on timeout.
+static void logUsbWriteQueue(const char* reason, uint8_t addr) {
+  const auto st=usb.vendorWriteStats(addr);
+  Serial.printf("[USB] %s: addr=%u ready=%u pending=%u free=%u submitted=%u completed=%u errors=%u bytes=%llu zlp=%u\n",
+      reason,unsigned(addr),unsigned(usb.vendorWriteQueueReady(addr)),
+      unsigned(usb.vendorWritePending(addr)),unsigned(usb.vendorWriteQueueFree(addr)),
+      unsigned(st.submitted),unsigned(st.completed),unsigned(st.errors),
+      (unsigned long long)st.bytes,unsigned(st.zlp));
+}
+static bool printQueueIdle() {
+  const uint8_t addr=printerAddress;
+  return printerReady && addr && usb.vendorWriteQueueReady(addr) &&
+         usb.vendorWritePending(addr)==0;
+}
+static bool streamDeviceValid(uint8_t addr) {
+  return printerReady && printerAddress==addr && (!streamUsbActive ||
+      (streamUsbAddress==addr && streamUsbGeneration==supplyGeneration));
+}
+static void beginUsbStream(WiFiClient* rawClient, bool ipp = false) {
+  streamUsbActive=true;streamUsbAddress=printerAddress;streamUsbGeneration=supplyGeneration;
+  rawReplyClient=rawClient;rawReplyFailed=false;streamWriteTimedOut=false;streamTail.reset();streamReplyBytes=0;
+  streamIsIpp=ipp;streamAutoZlp=ipp ? IPP_AUTO_ZLP!=0 : RAW_LPR_AUTO_ZLP!=0;
+  usb.vendorSetAutoZlp(streamAutoZlp,streamUsbAddress);
+  Serial.printf("[USB] %s stream: auto ZLP=%u, IN on stall=%u\n",
+      streamName(),unsigned(streamAutoZlp),unsigned(RAW_LPR_DRAIN_BULK_IN_ON_STALL!=0));
+}
+static void endUsbStream() {
+  if(streamDeviceValid(streamUsbAddress))usb.vendorSetAutoZlp(true,streamUsbAddress);
+  rawReplyClient=nullptr;streamUsbActive=false;streamUsbAddress=0;streamIsIpp=false;
+  streamTail.reset();
+}
+// Read only unsolicited responses; no new query is sent to the printer.
+// RAW is a transparent bidirectional stream: forward replies to its own client.
+// LPR must never receive arbitrary USB reply bytes in place of its ACK.
+static size_t streamDrainReply(uint8_t addr) {
+#if RAW_LPR_DRAIN_BULK_IN_ON_STALL
+  if(!streamUsbActive || !streamDeviceValid(addr) || !usb.vendorInEndpoint(addr))return 0;
+  uint8_t buf[64];size_t total=0;
+  const uint32_t started=millis();
+  for(unsigned i=0;i<8 && uint32_t(millis()-started)<250 && streamDeviceValid(addr);++i) {
+    size_t n=0;
+    if(!usb.vendorReadSync(buf,sizeof(buf),&n,100,addr)||!n)break;
+    if(!streamDeviceValid(addr)||n>sizeof(buf))break;
+    total+=n;
+    if(streamIsIpp) {
+      // Unsolicited language errors may explain an OUT stall. Do not mix
+      // those bytes into the IPP response or issue PJL queries mid-job.
+      Serial.print("[IPP] USB IN hex:");
+      for(size_t k=0;k<n;++k)Serial.printf(" %02x",unsigned(buf[k]));
+      Serial.println();
+    }
+    if(rawReplyClient && rawReplyClient->connected()) {
+      if(rawReplyClient->write(buf,n)!=n) {rawReplyFailed=true;break;}
+    }
+  }
+  streamReplyBytes+=total;
+  if(total)Serial.printf("[%s] Bulk IN reply: %u bytes (%s)\n",
+      streamName(),unsigned(total),
+      rawReplyFailed?"TCP write failed":rawReplyClient&&rawReplyClient->connected()?"forwarded":"drained");
+  return total;
+#else
+  return 0;
+#endif
+}
+static uint8_t* acquirePrintSlot(size_t* capacity,uint8_t addr) {
+  if(!streamUsbActive)return usb.vendorWriteAcquire(capacity,10000,addr);
+  uint32_t lastProgress=millis(), lastRead=lastProgress;
+  auto completed=usb.vendorWriteStats(addr).completed;
+  bool reported=false;
+  while(streamDeviceValid(addr) && !rawReplyFailed && usb.vendorWriteQueueReady(addr)) {
+    if(auto* slot=usb.vendorWriteAcquire(capacity,250,addr))return slot;
+    auto st=usb.vendorWriteStats(addr);
+    if(st.errors>lastKnownWriteErrors)return nullptr;
+    const uint32_t now=millis();
+    if(st.completed!=completed){completed=st.completed;lastProgress=now;}
+    if(uint32_t(now-lastProgress)>=STREAM_USB_STALL_MS){streamWriteTimedOut=true;break;}
+    if(uint32_t(now-lastProgress)>=1000 && uint32_t(now-lastRead)>=1000) {
+      if(!reported){logUsbWriteQueue(streamIsIpp?"IPP OUT stalled":rawReplyClient?"RAW OUT stalled":"LPR OUT stalled",addr);reported=true;}
+      lastRead=now;streamDrainReply(addr);
+    }
+  }
+  return nullptr;
+}
+
 bool sendToPrinter(const uint8_t *data, size_t len) {
   // ВАЖНО: раньше здесь было "return true", т.е. при отсутствующем
   // принтере данные молча отбрасывались, а вызывающий код (и,
@@ -1677,13 +1805,15 @@ bool sendToPrinter(const uint8_t *data, size_t len) {
   //    блокирует поток, так что задвоение исключено в принципе:
   //    каждый чанк копируется в СВОЙ собственный буфер очереди и
   //    отправляется ровно один раз.
-  const uint32_t ACQUIRE_TIMEOUT_MS = 10000;
 
+  const uint8_t addr=printerAddress;
   size_t offset = 0;
   while (offset < len) {
+    if(!streamDeviceValid(addr) || !usb.vendorWriteQueueReady(addr) || (streamUsbActive&&rawReplyFailed))return false;
     size_t capacity = 0;
-    uint8_t *buf = usb.vendorWriteAcquire(&capacity, ACQUIRE_TIMEOUT_MS, printerAddress);
+    uint8_t *buf = acquirePrintSlot(&capacity, addr);
     if (!buf) {
+      logUsbWriteQueue("Write slot unavailable; job aborted",addr);
       Serial.println("[USB] Таймаут ожидания свободного слота очереди записи — прерываем задание.");
       return false;
     }
@@ -1691,18 +1821,19 @@ bool sendToPrinter(const uint8_t *data, size_t len) {
     size_t n = (len - offset) < capacity ? (len - offset) : capacity;
     memcpy(buf, data + offset, n);
 
-    if (!usb.vendorWriteSubmit(buf, n, printerAddress)) {
+    if (!usb.vendorWriteSubmit(buf, n, addr)) {
       Serial.println("[USB] Не удалось поставить чанк в очередь записи — прерываем задание.");
-      usb.vendorWriteRelease(buf, printerAddress);
+      usb.vendorWriteRelease(buf, addr);
       return false;
     }
+    if(streamUsbActive)streamTail.submitted(n);
     offset += n;
 
     // submit() не ждёт завершения передачи, поэтому реальный сбой шины
     // (устройство ответило ошибкой уже ПОСЛЕ того как мы отправили
     // следующий чанк) виден только здесь — по росту счётчика ошибок
     // относительно последней известной нам базовой линии.
-    EspUsbHostVendorWriteStats stats = usb.vendorWriteStats(printerAddress);
+    EspUsbHostVendorWriteStats stats = usb.vendorWriteStats(addr);
     if (stats.errors > lastKnownWriteErrors) {
       Serial.printf("[USB] Обнаружена ошибка на шине (errors=%u) — прерываем задание.\n",
                     (unsigned)stats.errors);
@@ -1713,6 +1844,23 @@ bool sendToPrinter(const uint8_t *data, size_t len) {
   return true;
 }
 
+// End one RAW job / LPR data file without inserting a ZLP after every
+// internal TCP chunk. A final short packet already ends the transfer.
+static bool finishStreamFile() {
+  const uint8_t addr=streamUsbAddress;
+  if(!streamUsbActive || !streamDeviceValid(addr) || rawReplyFailed)return false;
+  const size_t mps=usb.vendorOutPacketSize(addr);
+  const bool needed=streamTail.needsZlp(mps,streamAutoZlp);
+  streamTail.reset();
+  if(!needed)return true;
+  size_t capacity=0;
+  uint8_t* slot=acquirePrintSlot(&capacity,addr);
+  if(!slot)return false;
+  if(!usb.vendorWriteSubmit(slot,0,addr)){usb.vendorWriteRelease(slot,addr);return false;}
+  Serial.println("[USB] Final stream ZLP queued");
+  return true;
+}
+
 // Дожидается, пока ранее поставленные в очередь передачи реально
 // завершатся на шине, и сверяет итоговый счётчик ошибок. Обязательно
 // вызывать в конце КАЖДОГО задания печати (после того как клиент
@@ -1720,25 +1868,43 @@ bool sendToPrinter(const uint8_t *data, size_t len) {
 // хвост данных ещё физически летит по USB или вот-вот провалится.
 bool flushPrinterQueue(uint32_t timeoutMs) {
   if (!printerReady) return false;
-  bool flushed = usb.vendorWriteFlush(timeoutMs, printerAddress);
-  EspUsbHostVendorWriteStats stats = usb.vendorWriteStats(printerAddress);
+  const uint8_t addr=printerAddress;
+  if(!addr || !streamDeviceValid(addr) || !usb.vendorWriteQueueReady(addr))return false;
+  bool flushed = false;
+  if(!streamUsbActive)flushed=usb.vendorWriteFlush(timeoutMs,addr);
+  else if(streamWriteTimedOut)flushed=usb.vendorWriteFlush(1000,addr); // do not repeat a 30 s stall
+  else {
+    uint32_t lastProgress=millis(),lastRead=lastProgress;
+    auto completed=usb.vendorWriteStats(addr).completed;
+    while(streamDeviceValid(addr)) {
+      if(usb.vendorWriteFlush(250,addr)){flushed=true;break;}
+      const auto st=usb.vendorWriteStats(addr);
+      const uint32_t now=millis();
+      if(st.completed!=completed){completed=st.completed;lastProgress=now;}
+      if(uint32_t(now-lastProgress)>=STREAM_USB_STALL_MS)break;
+      if(uint32_t(now-lastProgress)>=1000 && uint32_t(now-lastRead)>=1000){lastRead=now;streamDrainReply(addr);}
+    }
+  }
+  if(!streamDeviceValid(addr))return false;
+  EspUsbHostVendorWriteStats stats = usb.vendorWriteStats(addr);
   bool hadNewErrors = stats.errors > lastKnownWriteErrors;
   lastKnownWriteErrors = stats.errors;
   if (!flushed) {
+    logUsbWriteQueue("Flush timeout; pending USB data not cleared",addr);
     Serial.println("[USB] Таймаут ожидания завершения очереди записи в конце задания.");
   }
   if (hadNewErrors) {
     Serial.printf("[USB] По завершении задания в очереди обнаружены ошибки (errors=%u).\n",
                   (unsigned)stats.errors);
   }
-  return flushed && !hadNewErrors;
+  return flushed && !hadNewErrors && (!streamUsbActive||!rawReplyFailed);
 }
 
 // Можно ли сейчас принимать новое задание печати: принтер должен быть
 // подключён, без известных проблем (бумага/замятие/статус не определён)
 // и не занят печатью другого задания (по последнему PJL-опросу).
 bool printerCanAcceptJob() {
-  return printerReady && !printerHasIssue && !printerIsBusyPrinting && !mobileIpp.busy();
+  return printQueueIdle() && !printerHasIssue && !printerIsBusyPrinting && !mobileIpp.busy();
 }
 
 // ==================== PJL: опрос статуса принтера ====================
@@ -1910,8 +2076,8 @@ void checkPrinterStatusPeriodic() {
 }
 
 // Optional, explicit PJL request; never run it periodically.
-bool collectSupplyRaw(bool canon,const supplydiag::Interface* ews,std::string& raw){
-  if(!canon)return ews&&supplyUsb.query(printerAddress,*ews,raw);
+bool collectSupplyRaw(bool canon,const supplydiag::Interface* ews,std::string& raw,const std::string& req){
+  if(!canon)return ews&&supplyUsb.query(printerAddress,*ews,raw,req);
   if(!usb.vendorInEndpoint(printerAddress))return false;
   uint8_t buf[512];uint32_t start=millis();
   while(millis()-start<6000&&raw.size()<16384){
@@ -1929,26 +2095,124 @@ bool supplyCacheValid(){return printerReady&&supplyCacheGeneration==supplyGenera
 bool isCanonSupply(){
   String id=printerDeviceId;id.toUpperCase();return supplyVid==0x04a9&&id.indexOf("IVEC")>=0;
 }
-void handleSupplyRefresh(){
-  if(!requirePortalAuth())return;
-  if(!printerReady||mobileIpp.busy() || printerIsBusyPrinting){configServer.send(409,"text/plain","Printer unavailable or print job active");return;}
+void logEwsReply(const char* kind,const std::string& req,const std::string& raw){
+  Serial.printf("[Supplies] EWS request: %s (%u bytes); %s\n",kind,unsigned(req.size()),supplydiag::ewsSummary(raw).c_str());
+  if(PRINTSERVER_DEBUG){
+    Serial.printf("[Supplies] EWS head: %s\n",supplydiag::ewsSample(raw,false).c_str());
+    Serial.printf("[Supplies] EWS tail: %s\n",supplydiag::ewsSample(raw,true).c_str());
+  }
+}
+bool smartReadSupplies(){
+  if(!printQueueIdle() || printerIsBusyPrinting || mobileIpp.busy() || currentLedState==LED_STATE_PRINTING)return false;
+  smartLastPoll=millis();
   auto generation=supplyGeneration;bool canon=isCanonSupply();
   const auto* ep=supplyVid==0x03f0&&supplyInterfacesGeneration==generation?supplydiag::ews(supplyInterfaces):nullptr;
+  if(supplyCacheGeneration!=generation)hpSupplyCache.clear();
   supplySnapshot={};supplyRaw.clear();supplyUpdated=0;supplyCacheGeneration=generation;
   if(!canon&&!ep)supplyResult="No compatible supplies interface detected / Интерфейс не найден";
   else{
-    bool got=collectSupplyRaw(canon,ep,supplyRaw);
-    if(!printerReady||generation!=supplyGeneration){supplyRaw.clear();configServer.send(409,"text/plain","Printer changed");return;}
+    auto req=canon?std::string():supplydiag::hplipRequest(true);
+    bool got=collectSupplyRaw(canon,ep,supplyRaw,req);
+    if(!printerReady||generation!=supplyGeneration){supplyRaw.clear();return false;}
     if(got)supplySnapshot=canon?supplydiag::canon(supplyRaw):supplydiag::hp(supplyRaw);
+    const char* hpKind="info_ssp.xml (HPLIP LF)";
+    if(!canon&&!supplydiag::hpHasNumbers(supplySnapshot)){
+      logEwsReply(hpKind,req,supplyRaw);
+      // Older HP models may expose only the device-status endpoint.
+      delay(100);
+      if(!printerReady||generation!=supplyGeneration)return false;
+      supplyRaw.clear();supplySnapshot={};req=supplydiag::hplipRequest();
+      hpKind="info_device_status.xml (HPLIP LF fallback)";
+      got=collectSupplyRaw(false,ep,supplyRaw,req);
+      if(!printerReady||generation!=supplyGeneration){supplyRaw.clear();return false;}
+      if(got)supplySnapshot=supplydiag::hp(supplyRaw);
+    }
     supplyResult=supplySnapshot.levels.empty()?"No valid levels / Нет данных":supplySnapshot.partial?"Partial USB reply / Неполный ответ USB":"OK";
-    if(!supplySnapshot.levels.empty())supplyUpdated=millis();
+    if(canon?!supplySnapshot.levels.empty():supplydiag::hpHasNumbers(supplySnapshot))supplyUpdated=millis();
     Serial.printf("[Supplies] %s: %u bytes, %u levels\n",canon?"Canon IVEC":"HP EWS",unsigned(supplyRaw.size()),unsigned(supplySnapshot.levels.size()));
+    if(!canon){
+      logEwsReply(hpKind,req,supplyRaw);
+      if(supplydiag::hpColorFieldsComplete(supplyRaw)){
+        supplyResult="All CMYK fields received";
+        if(supplySnapshot.partial)supplySnapshot.detail="All cartridge values received; XML trailer incomplete.";
+      }
+      hpSupplyCache.update(supplySnapshot,millis());
+      supplySnapshot.levels=hpSupplyCache.levels();
+      supplySnapshot.partial=supplySnapshot.partial||hpSupplyCache.stale();
+      if(hpSupplyCache.stale()){
+        if(supplyResult=="OK")supplyResult="Partial USB reply / Неполный ответ USB";
+        if(PRINTSERVER_DEBUG)Serial.println("[Supplies] Stored older field(s); not fresh USB values");
+      }
+    }
   }
+
+  return true;
+}
+void handleSupplyRefresh(){
+  if(!requirePortalAuth())return;
+  if(!smartReadSupplies()){configServer.send(409,"text/plain","Printer unavailable or print job active");return;}
   configServer.sendHeader("Location","/supplies");configServer.send(303);
+}
+smarthome::Status smartStatus(){
+  smarthome::Status st;
+  st.connected=printerReady;st.port=printerReady?usbPortStatus:-1;st.running=printerIsBusyPrinting || mobileIpp.busy() || currentLedState==LED_STATE_PRINTING;
+  for(auto& m:smartMarkers)m.level=-2;
+  if(supplyCacheValid()&&supplyUpdated&&uint32_t(millis()-supplyUpdated)<86400000UL){
+    for(const auto& l:supplySnapshot.levels){
+      auto it=std::find_if(smartMarkers.begin(),smartMarkers.end(),[&](const smarthome::Marker& m){return m.name==l.name;});
+      if(it==smartMarkers.end()){
+        smartMarkers.push_back({l.name,smarthome::color(l.name),"unknown",-2});
+        it=smartMarkers.end()-1;
+      }
+      int level=l.percent>=0&&l.percent<=100?l.percent:-2;
+      if(const auto* cached=hpSupplyCache.find(l.name)){if(supplyVid==0x03f0&&cached->percent.stale)level=-2;}
+      it->level=level;
+    }
+  }
+  st.markers=smartMarkers;return st;
+}
+smarthome::Status smartIppStatus(){auto st=smartStatus();if(!smartIpp)for(auto& m:st.markers)m.level=-2;return st;}
+void smartLoad(){
+  prefs.begin("smarthome",true);
+  smartBle=prefs.getBool("ble",false);smartIpp=prefs.getBool("ipp",true);
+  smartSeconds=constrain(prefs.getUInt("seconds",10),5u,60u);
+  smartMinutes=prefs.getUInt("minutes",0);if(smartMinutes&&(smartMinutes<15||smartMinutes>120))smartMinutes=0;
+  prefs.end();smartLastPoll=millis();
+  mobileIpp.setTelemetry(smartIppStatus);
+}
+void smartTick(bool allowUsb){
+  if(allowUsb&&smartMinutes&&printQueueIdle()&&!(printerIsBusyPrinting || mobileIpp.busy() || currentLedState==LED_STATE_PRINTING)&&usbPortStatus>=0&&(usbPortStatus&0x38)==0x18
+     && uint32_t(millis()-smartLastPoll)>=smartMinutes*60000UL)smartReadSupplies();
+  static uint32_t lastTick=0;
+  if((smartBle||smartBeacon.active())&&(!allowUsb||uint32_t(millis()-lastTick)>=250)){
+    lastTick=millis();smartBeacon.update(smartBle,smartSeconds,smartStatus());
+  }
+}
+void handleSmartHome(){
+  if(!requirePortalAuth())return;
+  String page=R"SMART(<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title data-title-ru="Умный дом">Smart Home</title><style>body{font:16px system-ui;max-width:780px;margin:24px auto;padding:16px;background:#0f172a;color:#e2e8f0}a,button{display:inline-block;background:#1d4ed8;color:white;border:1px solid #60a5fa;border-radius:8px;padding:10px 14px;text-decoration:none;font:inherit;cursor:pointer}label{display:block;margin:16px 0}input{font:inherit}</style><nav><a href="/"><span data-ru="Панель">Dashboard</span></a> <a href="/supplies"><span data-ru="Расходные материалы">Supplies</span></a></nav><h2><span data-ru="Умный дом">Smart Home</span></h2><form method="post" action="/smart-home"><label><input type="checkbox" name="ipp" value="1" )SMART";
+  if(smartIpp)page+="checked";
+  page+="><span data-ru='Расходники через IPP'>IPP supplies</span></label><label><input type='checkbox' name='ble' value='1' ";
+  if(smartBle)page+="checked";
+  page+="><span data-ru='BTHome BLE (открытая рассылка)'>BTHome BLE (unencrypted broadcast)</span></label><label><span data-ru='Обновление BLE, сек (5–60)'>BLE refresh, seconds (5–60)</span> <input type='number' name='seconds' min='5' max='60' value='"+String(smartSeconds)+"'></label><label><span data-ru='Автоопрос USB, мин (0 — выкл.; 15–120)'>USB auto refresh, min (0 = off; 15–120)</span> <input type='number' name='minutes' min='0' max='120' value='"+String(smartMinutes)+"'></label><p><span data-ru='Автоопрос может разбудить принтер. IPP и BLE читают только кеш.'>Auto refresh may wake the printer. IPP and BLE only read cached values.</span></p><button><span data-ru='Сохранить'>Save</span></button></form>";
+  portalFinishLocale(page,uiLanguage.c_str());
+  configServer.send(200,"text/html; charset=utf-8",page);
+}
+void handleSmartSave(){
+  if(!requirePortalAuth())return;
+  if(!configServer.hasArg("seconds")||!configServer.hasArg("minutes")){configServer.send(400,"text/plain","Missing interval");return;}
+  unsigned sec=configServer.arg("seconds").toInt(),min=configServer.arg("minutes").toInt();
+  if(sec<5||sec>60||(min!=0&&(min<15||min>120))){configServer.send(400,"text/plain","Invalid interval");return;}
+  smartIpp=configServer.hasArg("ipp");smartBle=configServer.hasArg("ble");
+  smartSeconds=sec;smartMinutes=min;smartLastPoll=millis();
+  prefs.begin("smarthome",false);prefs.putBool("ipp",smartIpp);prefs.putBool("ble",smartBle);
+  prefs.putUInt("seconds",sec);prefs.putUInt("minutes",min);prefs.end();
+  smartTick(false);
+  configServer.sendHeader("Location","/smart-home");configServer.send(303);
 }
 void handleSupplyStatus(){
   if(!requirePortalAuth())return;
-  String page="<!doctype html><html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title data-title-ru='Расходные материалы'>Supplies</title><style>body{font:16px system-ui;max-width:780px;margin:24px auto;padding:12px;background:#0f172a;color:#e2e8f0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#1e293b;padding:12px;border-radius:8px}progress{appearance:none;-webkit-appearance:none;width:160px;max-width:42vw;height:13px;border:1px solid #94a3b8;border-radius:4px;overflow:hidden;vertical-align:middle;background:#334155;--ink:#64748b}progress::-webkit-progress-bar{background:#334155}progress::-webkit-progress-value{background:var(--ink)}progress::-moz-progress-bar{background:var(--ink)}progress.k{--ink:#030712;border-color:#94a3b8;background:#94a3b8}progress.k::-webkit-progress-bar{background:#94a3b8}progress.c{--ink:#22d3ee}progress.m{--ink:#e879f9}progress.y{--ink:#facc15}progress.color{--ink:linear-gradient(90deg,#22d3ee,#e879f9,#facc15)}.menu-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 12px}.menu-btn,.menu-btn:visited{display:inline-block;padding:10px 14px;border:1px solid #60a5fa;border-radius:8px;background:#1d4ed8;color:#fff;text-decoration:none;font:600 .9rem system-ui;cursor:pointer}.menu-btn:hover,.menu-btn:focus-visible{background:#1e40af;outline:2px solid #93c5fd;outline-offset:2px}</style><nav class='menu-actions'><a class='menu-btn' href='/'><span data-ru='Панель'>Dashboard</span></a><a class='menu-btn' href='/airprint'>AirPrint / IPP</a></nav><h2><span data-ru='Расходные материалы'>Supplies</span></h2><form action='/supplies-refresh' method='POST'><button class='menu-btn'><span data-ru='Обновить'>Refresh</span></button></form><p><span data-ru='Только ручной опрос USB; может разбудить принтер.'>Manual USB read only; may wake printer.</span></p>";
+  String page="<!doctype html><html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title data-title-ru='Расходные материалы'>Supplies</title><style>body{font:16px system-ui;max-width:780px;margin:24px auto;padding:12px;background:#0f172a;color:#e2e8f0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#1e293b;padding:12px;border-radius:8px}progress{appearance:none;-webkit-appearance:none;width:160px;max-width:42vw;height:13px;border:1px solid #94a3b8;border-radius:4px;overflow:hidden;vertical-align:middle;background:#334155;--ink:#64748b}progress::-webkit-progress-bar{background:#334155}progress::-webkit-progress-value{background:var(--ink)}progress::-moz-progress-bar{background:var(--ink)}progress.k{--ink:#030712;border-color:#94a3b8;background:#94a3b8}progress.k::-webkit-progress-bar{background:#94a3b8}progress.c{--ink:#22d3ee}progress.m{--ink:#e879f9}progress.y{--ink:#facc15}progress.color{--ink:linear-gradient(90deg,#22d3ee,#e879f9,#facc15)}.menu-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 12px}.menu-btn,.menu-btn:visited{display:inline-block;padding:10px 14px;border:1px solid #60a5fa;border-radius:8px;background:#1d4ed8;color:#fff;text-decoration:none;font:600 .9rem system-ui;cursor:pointer}.menu-btn:hover,.menu-btn:focus-visible{background:#1e40af;outline:2px solid #93c5fd;outline-offset:2px}</style><nav class='menu-actions'><a class='menu-btn' href='/'><span data-ru='Панель'>Dashboard</span></a><a class='menu-btn' href='/airprint'>AirPrint / IPP</a></nav><h2><span data-ru='Расходные материалы'>Supplies</span></h2><form action='/supplies-refresh' method='POST'><button class='menu-btn'><span data-ru='Обновить'>Refresh</span></button></form><p><span data-ru='По умолчанию ручной опрос USB; автоопрос настраивается в «Умный дом». Может разбудить принтер.'>Manual USB read by default; auto refresh in Smart Home. May wake printer.</span></p>";
   page+="<p>"+portalStatusLabel(supplyCacheValid()?supplyResult:String("Not queried"))+"</p>";
   if(supplyCacheValid()){
     for(const auto& l:supplySnapshot.levels){
@@ -1957,6 +2221,11 @@ void handleSupplyStatus(){
       else page+="<span data-ru='Неизвестно'>Unknown</span>";
       if(l.pages>=0)page+=String(" &mdash; ~")+l.pages+" <span data-ru='стр.'>pages</span>";
       else if(supplySnapshot.source=="HP EWS XML"&&l.percent>=0)page+=" &mdash; <span data-ru='остаток страниц неизвестен'>page estimate unknown</span>";
+      if(supplyVid==0x03f0){
+        const auto* c=hpSupplyCache.find(l.name);
+        if(c&&c->percent.stale)page+=String(" <span data-ru='(уровень из кэша, с: '>(cached level, s: </span>")+unsigned((millis()-c->percent.readAt)/1000)+")";
+        if(c&&c->pages.stale)page+=String(" <span data-ru='(страницы из кэша, с: '>(cached pages, s: </span>")+unsigned((millis()-c->pages.readAt)/1000)+")";
+      }
       page+="</p>";
     }
     if(!supplySnapshot.detail.empty())page+="<p>"+portalSupplyDetail(supplySnapshot.detail)+"</p>";
@@ -1973,7 +2242,17 @@ void handleSupplyApi(){
   bool valid=supplyCacheValid();
   String j="{\"status\":\""+jsonEscape(valid?supplyResult:String("Not queried"))+"\",\"source\":\""+jsonEscape(valid?String(supplySnapshot.source.c_str()):String(""))+"\",\"levels\":[";
   bool first=true;
-  if(valid)for(const auto& l:supplySnapshot.levels){if(!first)j+=",";first=false;j+=String("{\"name\":\"")+l.name+"\",\"percent\":"+(l.percent<0?String("null"):String(l.percent))+",\"pagesRemaining\":"+(l.pages<0?String("null"):String(l.pages))+"}";}
+  if(valid)for(const auto& l:supplySnapshot.levels){
+    if(!first)j+=",";first=false;
+    j+=String("{\"name\":\"")+l.name+"\",\"percent\":"+(l.percent<0?String("null"):String(l.percent))+",\"pagesRemaining\":"+(l.pages<0?String("null"):String(l.pages));
+    const auto* c=supplyVid==0x03f0?hpSupplyCache.find(l.name):nullptr;
+    if(c){
+      j+=String(",\"percentStale\":")+(c->percent.stale?"true":"false")+",\"pagesStale\":"+(c->pages.stale?"true":"false");
+      j+=String(",\"percentAgeSeconds\":")+(c->percent.value<0?String("null"):String((millis()-c->percent.readAt)/1000));
+      j+=String(",\"pagesAgeSeconds\":")+(c->pages.value<0?String("null"):String((millis()-c->pages.readAt)/1000));
+    }
+    j+="}";
+  }
   j+=String("],\"partial\":")+(valid&&supplySnapshot.partial?"true":"false")+",\"raw\":\""+jsonEscape(valid?String(supplyRaw.c_str()):String(""))+"\"}";
   configServer.send(200,"application/json; charset=utf-8",j);
 }
@@ -2118,25 +2397,54 @@ void sendAck(WiFiClient &client) {
   client.write(&zero, 1);
 }
 
-bool mobileWrite(const uint8_t *data, size_t len) { return sendToPrinter(data, len); }
-bool mobileReady() { return printerReady && !printerHasIssue && !printerIsBusyPrinting; }
-bool mobileFlush() { return flushPrinterQueue(10000); }
+bool mobileWrite(const uint8_t *data, size_t len) {
+  // A failed submission may have reached USB in part. Never send more
+  // raster/trailer bytes after that failure and never replay the prefix.
+  if(mobileUsbFailed || mobileFlushDone || !streamIsIpp || !streamUsbActive)return false;
+  if(!sendToPrinter(data,len)){mobileUsbFailed=true;return false;}
+  return true;
+}
+bool mobileReady() { return printerReady && (mobileIpp.busy() || printQueueIdle()) && !printerHasIssue && !printerIsBusyPrinting; }
+bool mobileFlush() {
+  // MobilePrint may call flush again on its error/abort path.
+  // Cache the result so that neither a ZLP nor a long wait is repeated.
+  if(mobileFlushDone)return mobileFlushResult;
+  if(!streamIsIpp || !streamUsbActive)return false;
+  if(!mobileUsbFailed && !finishStreamFile())mobileUsbFailed=true;
+  const bool drained=flushPrinterQueue(10000);
+  mobileFlushDone=true;mobileFlushResult=drained && !mobileUsbFailed;
+  return mobileFlushResult;
+}
 void mobileActivity(bool active) {
-  if (active) setLedState(LED_STATE_PRINTING);
-  else recomputeIdleLedState();
+  if(active) {
+    mobileUsbFailed=false;mobileFlushDone=false;mobileFlushResult=false;
+    beginUsbStream(nullptr,true);
+    logUsbWriteQueue("IPP start",streamUsbAddress);
+    setLedState(LED_STATE_PRINTING);
+  } else {
+    if(streamUsbActive && streamIsIpp) {
+      if(streamDeviceValid(streamUsbAddress))logUsbWriteQueue("IPP end",streamUsbAddress);
+      Serial.printf("[IPP] Bulk IN total: %u bytes\n",unsigned(streamReplyBytes));
+      endUsbStream();
+    }
+    recomputeIdleLedState();
+  }
 }
 
 // ==================== RAW / JetDirect (порт 9100) ====================
 
 void handleRawClient(WiFiClient &client) {
   Serial.printf("[RAW] Клиент подключился: %s\n", client.remoteIP().toString().c_str());
-  setLedState(LED_STATE_PRINTING);
+  setLedState(LED_STATE_PRINTING);smartTick(false);
 
+  beginUsbStream(&client);
+  logUsbWriteQueue("RAW start",streamUsbAddress);
   uint32_t jobBytes = 0;
   bool jobOk = true;
-  uint32_t lastDataMs = millis();
+  uint32_t lastDataMs = millis(),lastReplyTry=lastDataMs;
 
   while (client.connected() || client.available() > 0) {
+    if(!streamDeviceValid(streamUsbAddress)){jobOk=false;break;}
     int avail = client.available();
     if (avail > 0) {
       int toRead = avail > (int)CHUNK_SIZE ? (int)CHUNK_SIZE : avail;
@@ -2149,8 +2457,15 @@ void handleRawClient(WiFiClient &client) {
           Serial.println("[USB] Ошибка записи в принтер, прерываем job.");
           break;
         }
+        lastDataMs=millis(); // USB backpressure is not TCP idle
       }
     } else {
+      const uint32_t now=millis();
+      if(jobBytes && uint32_t(now-lastDataMs)>=250 && uint32_t(now-lastReplyTry)>=1000) {
+        lastReplyTry=now;
+        if(streamDrainReply(streamUsbAddress))lastDataMs=millis();
+        if(rawReplyFailed){jobOk=false;break;}
+      }
       if (millis() - lastDataMs > 15000) {
         jobOk = false;
         Serial.println("[RAW] Таймаут простоя соединения, закрываем.");
@@ -2161,13 +2476,17 @@ void handleRawClient(WiFiClient &client) {
     updateLed();
   }
 
-  client.stop();
+  if(jobOk && jobBytes && !finishStreamFile())jobOk=false;
 
   // Ждём реального завершения всех уже отправленных в очередь передач
   // и сверяем итоговый статус ошибок — до этого момента "jobBytes"
   // отражает только то, что мы прочитали из TCP, а не то, что точно
   // без ошибок доехало до принтера по USB.
   bool flushOk = flushPrinterQueue(10000);
+  if(streamDeviceValid(streamUsbAddress))logUsbWriteQueue("RAW end",streamUsbAddress);
+  Serial.printf("[RAW] Bulk IN total: %u bytes\n",unsigned(streamReplyBytes));
+  endUsbStream();
+  client.stop();
   Serial.printf("[RAW] Клиент отключился. Job: %u байт. %s\n", jobBytes,
                 (jobOk && flushOk) ? "Очередь USB подтвердила успешную отправку." :
                           "Задание не подтверждено: ошибка передачи или таймаут.");
@@ -2194,6 +2513,7 @@ void lprHandleReceiveJob(WiFiClient &client) {
   uint32_t jobBytes = 0;
   bool jobOk = true;
   bool usbPending = false;
+  logUsbWriteQueue("LPR start",printerAddress);
   while (client.connected() || client.available() > 0) {
     uint8_t subcmd = 0;
     if (!readExact(client, &subcmd, 1, IO_TIMEOUT_MS)) {
@@ -2241,7 +2561,7 @@ void lprHandleReceiveJob(WiFiClient &client) {
       break;
     }
     sendAck(client); // header accepted, not a completion confirmation
-    if (!control) setLedState(LED_STATE_PRINTING);
+    if (!control) {streamTail.reset();setLedState(LED_STATE_PRINTING);smartTick(false);}
     uint32_t remaining = size;
     uint32_t lastDataMs = millis();
     while (streaming || remaining > 0) {
@@ -2261,6 +2581,7 @@ void lprHandleReceiveJob(WiFiClient &client) {
               jobOk = false;
               break;
             }
+            lastDataMs = millis(); // USB backpressure is not TCP idle
           }
         }
       } else if (!client.connected()) {
@@ -2281,6 +2602,7 @@ void lprHandleReceiveJob(WiFiClient &client) {
     // Wait for USB completion BEFORE acknowledging the data file.
     // Always drain an attempted transfer, including on failure.
     if (usbPending) {
+      if(jobOk && !finishStreamFile())jobOk=false;
       bool flushed = flushPrinterQueue(10000);
       usbPending = false;
       jobOk = jobOk && flushed;
@@ -2301,6 +2623,7 @@ void lprHandleReceiveJob(WiFiClient &client) {
     bool flushed = flushPrinterQueue(10000);
     jobOk = jobOk && flushed;
   }
+  if(printerReady)logUsbWriteQueue("LPR end",printerAddress);
   Serial.printf("[LPR] Job: %u байт. %s\n", jobBytes,
                 jobOk ? "USB-передача без обнаруженных ошибок." : "Задание не подтверждено (ошибка/обрыв/таймаут).");
 }
@@ -2316,7 +2639,9 @@ void handleLprClient(WiFiClient &client) {
   }
 
   if (cmd == 0x02) {
+    beginUsbStream(nullptr);
     lprHandleReceiveJob(client);
+    endUsbStream();
   } else {
     Serial.printf("[LPR] Команда 0x%02X не поддерживается, закрываем соединение.\n", cmd);
   }
@@ -2352,10 +2677,11 @@ void setup() {
     Serial.println("[USB] USB Host запущен, ждём подключения принтера...");
   }
 
+  smartLoad();
   prefs.begin("mobileprint", true);
   airprintEnabled = prefs.getBool("air", true);
   mobileProfile = prefs.getString("profile", "auto");
-  mobileDuplex = prefs.getString("duplex", "auto"); mobileLanguage=prefs.getString("language","auto"); prefs.end();
+  mobileDuplex = prefs.getString("duplex", "auto"); mobileLanguage=prefs.getString("language","auto"); mobileJpeg=prefs.getBool("jpeg",false) && mobileprint::PwgRaster::jpegAvailable(); prefs.end();
   refreshMobilePrintProfile();
   loadWifiCredentials();
   loadUiLanguage(); // читаем сохранённый язык интерфейса (по умолчанию — русский)
@@ -2443,6 +2769,7 @@ void loop() {
 
   refreshMobilePrintProfile();
   mobileIpp.poll();
+    smartTick();
   pollPrinterDiscovery();
   servePrintClients();
 

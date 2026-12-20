@@ -120,7 +120,7 @@ ol b{color:#e2e8f0}
 
   <div class="card" style="margin-top:14px">
     <h2>Android / iOS · IPP / AirPrint</h2>
-    <div class="menu-actions"><a class="menu-btn" href="/airprint"><span data-ru='AirPrint / IPP — Настройки'>AirPrint / IPP — Settings</span></a><a class="menu-btn" href="/supplies"><span data-ru='Расходники'>Supplies</span></a></div>
+    <div class="menu-actions"><a class="menu-btn" href="/airprint"><span data-ru='AirPrint / IPP — Настройки'>AirPrint / IPP — Settings</span></a><a class="menu-btn" href="/supplies"><span data-ru='Расходники'>Supplies</span></a><a class="menu-btn" href="/smart-home"><span data-ru='Умный дом'>Smart Home</span></a></div>
     <ol data-i18n-html="setupAndroid"></ol>
   </div>
   <div class="card" style="margin-top:14px">

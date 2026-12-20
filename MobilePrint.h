@@ -4,6 +4,8 @@
 #include <ESPmDNS.h>
 #include <mdns.h>
 #include "IppCodec.h"
+#include "IppHttpRoute.h"
+#include "SmartHomeTelemetry.h"
 #ifndef PRINTSERVER_DEBUG
 #define PRINTSERVER_DEBUG 0
 #endif
@@ -16,17 +18,19 @@ class Server {
   typedef void (*Activity)(bool);
   Server(PwgRaster::Writer write, Ready ready, Flush flush, Activity activity)
     : listener_(631), raster_(write), ready_(ready), flush_(flush), activity_(activity) {}
+  typedef smarthome::Status (*Telemetry)();
+  void setTelemetry(Telemetry query) { telemetry_=query; }
   bool busy() const { return activeId_ != 0; }
   void begin() {
     if (!begun_) { listener_.begin(); listener_.setNoDelay(true); begun_ = true; }
   }
   // Configure before advertising, and only change capabilities between print jobs.
-  void configure(bool air, bool color, bool duplex, const char *model, const char *deviceId = "", OutputLanguage language=OutputLanguage::Pcl5, bool pjl=true) {
+  void configure(bool air, bool color, bool duplex, const char *model, const char *deviceId = "", OutputLanguage language=OutputLanguage::Pcl5, bool pjl=true, bool jpeg=false) {
     if (busy()) return;
     bool changed = air_ != air || color_ != color || duplex_ != duplex || model_ != model || deviceId_ != deviceId || language_!=language || usePjl_!=pjl;
     if(language_!=language) Serial.printf("[IPP] Output language: %s\n",outputLanguageName(language));
     air_ = air; color_ = color; duplex_ = duplex; model_ = model; deviceId_ = deviceId;
-    language_=language; usePjl_=pjl;
+    language_=language; usePjl_=pjl; jpeg_=jpeg;
     if (changed && advertised_) advertise(host_.c_str(), true);
   }
   OutputLanguage outputLanguage() const { return language_; }
@@ -96,6 +100,7 @@ class Server {
   } jobs_[4];
   WiFiServer listener_;
   PwgRaster raster_;
+  Telemetry telemetry_=nullptr;
   Ready ready_;
   Flush flush_;
   Activity activity_;
@@ -104,7 +109,7 @@ class Server {
   String host_ = "esp32-printserver", model_ = "ESP32 Print Server";
   std::string deviceId_;
   OutputLanguage language_=OutputLanguage::Pcl5;
-  bool usePjl_=true;
+  bool usePjl_=true, jpeg_=false;
   bool canPrint() const { return language_!=OutputLanguage::None && ready_(); }
   uint8_t docRx_[4096];
   size_t rxPos_ = 0, rxLen_ = 0;
@@ -127,7 +132,7 @@ class Server {
   }
   void prepareRaster(const Request &q) {
     rxPos_ = rxLen_ = 0; rxUs_ = drainUs_ = 0; rxReads_ = 0;
-    raster_.reset(); raster_.setLanguage(language_,usePjl_); raster_.setDuplex(q.sides.c_str());
+    raster_.reset(); raster_.setLanguage(language_,usePjl_); raster_.setDuplex(q.sides.c_str()); raster_.setJpeg(jpeg_);
     raster_.setColor(color_ && q.color != "monochrome");
     raster_.setFormat(q.format == "image/urf");
   }
@@ -203,8 +208,18 @@ class Server {
     r.text(0x41, "printer-location", "Local USB");
     r.text(0x45, "printer-more-info", std::string("http://") + address().c_str() + "/");
     r.integer("printer-up-time", millis()/1000);
-    r.integer("printer-state", busy() ? 4 : canPrint() ? 3 : 5, 0x23);
-    r.text(0x44, "printer-state-reasons", busy() ? "none" : language_==OutputLanguage::None ? "other" : canPrint() ? "none" : "offline");
+    auto tele=telemetry_?telemetry_():smarthome::Status{};
+    bool printing=busy()||tele.running;
+    r.integer("printer-state", printing ? 4 : canPrint() ? 3 : 5, 0x23);
+    const char* reason=printing?"none":language_==OutputLanguage::None?"other":canPrint()?"none":"offline";
+    if(telemetry_){
+      if(!tele.connected)reason="offline";
+      else if(smarthome::empty(tele))reason="media-empty";
+      else if(smarthome::problem(tele))reason="other";
+      else if(tele.port<0&&!printing)reason="other";
+    }
+    r.text(0x44,"printer-state-reasons",reason);
+    if(telemetry_)smarthome::markerAttributes(r,tele);
     r.boolean("printer-is-accepting-jobs", !busy() && canPrint());
     r.integer("queued-job-count", busy() ? 1 : 0);
     r.text(0x44, "ipp-versions-supported", "1.1"); r.text(0x44, "", "2.0");
@@ -325,8 +340,10 @@ class Server {
   bool parseHeaders(Slot &s) {
     int nl = s.headers.indexOf('\n');
     String first = s.headers.substring(0, nl); first.trim();
-    if (!(first == "POST /ipp/print HTTP/1.1" || first == "POST /ipp/print HTTP/1.0" ||
-          first == "POST /ipp/print/ HTTP/1.1")) { httpError(s, "404 Not Found"); return false; }
+    if (!validIppRequestLine(first.c_str())) {
+      if(PRINTSERVER_DEBUG)Serial.printf("[IPP] Rejected request line: %.160s\n",first.c_str());
+      httpError(s, "404 Not Found"); return false;
+    }
     bool hasLength = false, hasType = false, expect = false, transfer = false;
     for (int pos = nl + 1; pos < int(s.headers.length());) {
       int end = s.headers.indexOf('\n', pos); if (end < 0) break;
@@ -432,10 +449,23 @@ class Server {
     if (!flush_()) { failActive("aborted-by-system"); status(s, InternalError, "USB transfer failed"); return; }
     Job *j = job(s.jobId); j->state = 9; j->reason = "none";
     Serial.printf("[IPP] Job %u: %u pages transferred to USB (physical completion not tracked)\n", unsigned(j->id), unsigned(raster_.pages()));
-    Serial.printf("[IPP] Raster input=%llu bytes; %s output=%llu bytes; PCL5 RGB rows Mode2=%u Mode3=%u; job time=%lu ms\n",
+    Serial.printf("[IPP] Raster input=%llu bytes; %s output=%llu bytes; PCL5 rows Mode2=%u Mode3=%u; job time=%lu ms\n",
                   (unsigned long long)raster_.inputBytes(), outputLanguageName(raster_.language()), (unsigned long long)raster_.pclBytes(),
                   unsigned(raster_.mode2Rows()), unsigned(raster_.mode3Rows()),
                   (unsigned long)(millis() - activeSince_));
+    if(raster_.language()==OutputLanguage::PclXL)
+      Serial.printf("[IPP] PCL XL adaptive=%u; bands=%u; rows Raw=%u RLE=%u DeltaRow=%u JPEG bands=%u blank skipped=%u\n",
+                  unsigned(raster_.xlAdaptive()),unsigned(raster_.xlBands()),
+                  unsigned(raster_.xlRawRows()),unsigned(raster_.xlRleRows()),
+                  unsigned(raster_.xlDeltaRows()),unsigned(raster_.jpegBands()),unsigned(raster_.xlWhiteRows()));
+    if(raster_.language()==OutputLanguage::Pcl5)
+      Serial.printf("[IPP] PCL5 cropped bands=%u; bands=%u; rows Raw=%u Mode2=%u Mode3=%u blank skipped=%u\n",
+                  unsigned(raster_.bandsActive()),unsigned(raster_.bands()),unsigned(raster_.pclRawRows()),
+                  unsigned(raster_.mode2Rows()),unsigned(raster_.mode3Rows()),unsigned(raster_.whiteRows()));
+    if(raster_.language()==OutputLanguage::PostScript)
+      Serial.printf("[IPP] PS adaptive=%u; bands=%u; Flate=%u RLE=%u JPEG=%u Flate replay=%u blank skipped=%u\n",
+                  unsigned(raster_.bandsActive()),unsigned(raster_.bands()),unsigned(raster_.psFlateBands()),
+                  unsigned(raster_.psRleBands()),unsigned(raster_.jpegBands()),unsigned(raster_.psDoublePassBands()),unsigned(raster_.whiteRows()));
     if(PRINTSERVER_DEBUG) Serial.printf("[IPP] Buffered socket reads=%u, read=%llu ms; raster drain (incl. USB)=%llu ms\n", unsigned(rxReads_), (unsigned long long)(rxUs_/1000), (unsigned long long)(drainUs_/1000));
     Response r(s.request); appendJob(r, *j); releaseActive(); respond(s, r);
   }

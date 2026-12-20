@@ -1,5 +1,5 @@
 {
-  "base_commit": "2397e326d1e44e64dab3622ee1fa5686a6f82b0c",
+  "base_commit": "1d0f885a30a6be5196dc50117eee15a4597cac14",
   "arduino_core": "3.3.12",
   "fqbn": "esp32:esp32:esp32s3:CDCOnBoot=default,USBMode=default,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi",
   "libraries": {
@@ -24,12 +24,14 @@
       "commit": "3b8364267c3ee6e16bad91bc2101aefbd5b5915f"
     }
   },
-  "scope": "Localized dashboard and Windows SNMP / driver instructions; printing and USB logic unchanged",
-  "hardware_tested": false,
-  "version": "1.3.15",
+  "scope": "S3 continuous RGB PCL5 adaptive Mode0/2/3 (no frequent seed resets), buffered single-pass PS Flate, optional JPEG for PCLXL/PS via Arduino ESP32-S3 SDK",
+  "hardware_tested": true,
+  "version": "1.3.24",
   "build_verified": false,
-  "verification": "English and Russian dashboard dictionaries parsed with Node.js; SNMP and driver guidance validated; dashboard previews reconstructed from source with example data, not live screenshots. Firmware target not compiled; no hardware retest. Printing and USB logic unchanged.",
-  "maintenance": "production-source",
-  "host_tests_passed": false,
-  "latest_firmware_build_verified": false
+  "verification": "Native pixel reconstructions PCL5/PS/XL lossless; host Pillow JPEG wrapper and fallback; Ghostscript nullpage PS where available; independent zlib round-trips. Minimal S3 Arduino 3.3.12 raster/JPEG sketch compiled and linked. WARMW00D confirmed full firmware running on S3, ordinary printing and all tested 600 dpi color IPP variants, including optional JPEG in PCL XL and PS. Earlier test builds confirmed BLE scanning, paper state and HP EWS. Full firmware build not independently reproduced here; no binary shipped.",
+  "maintenance": "stable-source-release",
+  "host_tests_passed": true,
+  "latest_firmware_build_verified": false,
+  "user_hardware_validation": "2026-12-20",
+  "firmware_binaries_included": false
 }

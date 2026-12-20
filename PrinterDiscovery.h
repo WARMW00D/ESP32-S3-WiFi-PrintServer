@@ -95,8 +95,8 @@ inline mobileprint::OutputLanguage selectOutputLanguage(const Languages& caps, c
   if(selection && strcmp(selection,"pcl5")==0) return OutputLanguage::Pcl5;
   if(selection && strcmp(selection,"pcl6")==0) return OutputLanguage::PclXL;
   if(selection && strcmp(selection,"ps")==0) return OutputLanguage::PostScript;
-  if(caps.pcl5 || caps.pcl) return OutputLanguage::Pcl5;
   if(caps.pclXL) return OutputLanguage::PclXL;
+  if(caps.pcl5 || caps.pcl) return OutputLanguage::Pcl5;
   if(caps.postscript) return OutputLanguage::PostScript;
   return OutputLanguage::None;
 }
