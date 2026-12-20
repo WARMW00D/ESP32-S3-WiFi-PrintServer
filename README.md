@@ -5,7 +5,7 @@
 
 > **AirPrint / IPP**: URF and PWG Raster, RGB/mono on compatible printers, PCL Mode 2/3, IEEE1284 identity and USB GET_PORT_STATUS. S3 1.3.2 was tested with a physical USB printer; the shared later implementation was tested on C6 including Windows IPP. S3 1.3.6 USB identity and Windows TCP/IP discovery were verified in a live capture; full release regression testing and Apple client verification remain pending. [Test instructions](AIRPRINT_TEST.md).
 
-**Version 1.3.13**
+**Version 1.3.15**
 
 [Русская версия](README_ru.md)
 
@@ -149,9 +149,9 @@ Windows may identify a Standard TCP/IP port as **Generic Network Card**, even th
 2. Select Standard TCP/IP Port, protocol **RAW**, port **9100**. Generic Network Card is acceptable.
 3. Choose the **manufacturer and exact printer model** (or a compatible driver recommended by the manufacturer). If the driver is missing, install a compatible signed driver from Windows Update or the printer manufacturer's website. Select a printer language supported by the actual device.
 4. For an existing RAW queue, change the driver in Printer properties → Advanced → Driver. Verify that the port remains RAW 9100.
-5. The manufacturer's driver generates printer-ready data in the language supported by the printer, and the bridge forwards those bytes unchanged. Do **not** replace the Microsoft IPP Class Driver on an existing IPP queue with a conventional manufacturer driver; create a separate RAW 9100 queue instead. SNMP community is `public` (read-only); if Windows incorrectly reports offline, disable SNMP status monitoring in the port settings.
+5. The manufacturer's driver generates printer-ready data in the language supported by the printer, and the bridge forwards those bytes unchanged. Do **not** replace the Microsoft IPP Class Driver on an existing IPP queue with a conventional manufacturer driver; create a separate RAW 9100 queue instead. Keep **SNMP Status Enabled** checked in the port settings: community `public` (read-only), device index `1`. Disable it only if Windows incorrectly reports the printer offline.
 
-Automatic OEM-driver selection is not guaranteed. The Microsoft IPP driver installation and PWG Raster printing were verified on C6; the HP CP202X PS driver was selectable manually as a test example (successful printing through that standalone RAW queue has not been confirmed). Replacing the driver on an IPP queue with HP CP202X PS was tested and failed; use a separate RAW 9100 queue instead. Android Default Print Service and HP print plugin printing were verified; HP plugin printer-info retrieval still fails. The PPM port-count type has been corrected: a Windows TCP/IP capture on S3 1.3.6 confirmed successful discovery of RAW 9100, the actual IEEE 1284 Device ID and ready status. OEM auto-selection still did not occur; the driver can be selected manually. A future comparison with a real network printer may clarify driver matching.
+Automatic OEM-driver selection is not guaranteed. The Microsoft IPP driver installation and PWG Raster printing were verified on C6; a model-specific manufacturer driver could be selected manually, but replacing the IPP driver with it failed. Use a separate RAW 9100 queue. Android Default Print Service and HP print plugin printing were verified; HP plugin printer-info retrieval still fails. The PPM port-count type has been corrected: a Windows TCP/IP capture on S3 1.3.6 confirmed successful discovery of RAW 9100, the actual IEEE 1284 Device ID and ready status. OEM auto-selection still did not occur; the driver can be selected manually. A future comparison with a real network printer may clarify driver matching.
 
 ### Test PDF and debug option
 

@@ -24,12 +24,12 @@
       "commit": "3b8364267c3ee6e16bad91bc2101aefbd5b5915f"
     }
   },
-  "scope": "USB interface inventory and on-demand HP EWS XML / Canon IVEC supplies diagnostics; existing IPP/RAW/LPR",
+  "scope": "Localized dashboard and Windows SNMP / driver instructions; printing and USB logic unchanged",
   "hardware_tested": false,
-  "version": "1.3.13",
+  "version": "1.3.15",
   "build_verified": false,
-  "verification": "Previous S3 1.3.12 hardware report confirmed four HP EWS levels and four page estimates, with partial XML. Current source: host parser and simulated EWS tests, Arduino target build and hardware regression pending; CH375B EWS and Canon hardware unverified.",
+  "verification": "English and Russian dashboard dictionaries parsed with Node.js; SNMP and driver guidance validated; dashboard previews reconstructed from source with example data, not live screenshots. Firmware target not compiled; no hardware retest. Printing and USB logic unchanged.",
   "maintenance": "production-source",
-  "host_tests_passed": true,
+  "host_tests_passed": false,
   "latest_firmware_build_verified": false
 }
