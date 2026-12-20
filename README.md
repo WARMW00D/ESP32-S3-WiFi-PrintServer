@@ -1,6 +1,8 @@
 # ESP32-S3-PrintServer
 
-## Stable version 1.3.24
+## Version 1.3.26
+
+SNMP discovery: PJL capabilities are queried 5 seconds after USB attach; cached memory, trays, languages, page count and available supplies are exposed to Windows. Disable automatic queries in Printer capabilities. Unknown values are not fabricated. Windows auto discovery validated by WARMW00D on CP2025. [PJL/SNMP](CAPABILITIES_TEST.md).
 
 Hardware-validated by WARMW00D: ordinary printing and 600 dpi color IPP/URF output in all three languages. Optional PCL XL and PostScript JPEG modes were also visually checked on the same document.
 
@@ -109,7 +111,7 @@ The portal password does not protect port 631.
 
 ## Supplies diagnostics
 
-**USB supplies status:** HP EWS XML reported CMYK toner levels on a physical S3-connected printer. Canon PIXMA IVEC parser support is unverified on hardware; no Canon BJL/CAPT converter is included. The portal uses its selected UI language and color-coded bars; estimated remaining pages are shown when reported by the printer. Partial replies are labeled, and unavailable values remain unknown. Cached supplies are exposed via IPP and optional BTHome BLE; SNMP toner reporting is not claimed.
+**USB supplies status:** HP EWS XML reported CMYK toner levels on a physical S3-connected printer. Canon PIXMA IVEC parser support is unverified on hardware; no Canon BJL/CAPT converter is included. The portal uses its selected UI language and color-coded bars; estimated remaining pages are shown when reported by the printer. Partial replies are labeled, and unavailable values remain unknown. Cached supplies are exposed via IPP and optional BTHome BLE; SNMP exposes available cached toner levels.
 
 Open /supplies or the Supplies link on the dashboard. Manual refresh reads USB only when no print job is active. HP EWS XML uses a separate vendor-specific interface FF/01/01; Canon IVEC reads the printer bulk IN without sending a command (protocol approach from [ngxson/esp32-usb-to-airprint](https://github.com/ngxson/esp32-usb-to-airprint), MIT). Background supply polling is off by default and can be enabled in Smart Home. Unknown values remain unknown. This is diagnostic support only: Canon BJL raster printing is not implemented. See [SUPPLIES_TEST.md](SUPPLIES_TEST.md).
 
@@ -199,7 +201,7 @@ To test a new encoder, select its language in the portal and run `python tools/a
 
 **Manufacturer's printer driver (optional, RAW port 9100)**
 
-Windows may identify a Standard TCP/IP port as **Generic Network Card**, even though the bridge exposes the real USB IEEE 1284 model via SNMP. Select the driver matching your printer manually:
+Windows may identify a Standard TCP/IP port as **Generic Network Card**, even though the bridge exposes the real USB IEEE 1284 model via SNMP. Wait for the PJL capability cache to populate, then use the automatically detected settings if available. If Windows cannot select the driver, choose the driver matching your printer manually:
 
 1. Add a printer manually using its TCP/IP address → TCP/IP Device; use the bridge IP.
 2. Select Standard TCP/IP Port, protocol **RAW**, port **9100**. Generic Network Card is acceptable.

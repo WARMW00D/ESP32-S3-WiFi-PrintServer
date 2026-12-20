@@ -24,14 +24,14 @@
       "commit": "3b8364267c3ee6e16bad91bc2101aefbd5b5915f"
     }
   },
-  "scope": "S3 continuous RGB PCL5 adaptive Mode0/2/3 (no frequent seed resets), buffered single-pass PS Flate, optional JPEG for PCLXL/PS via Arduino ESP32-S3 SDK",
+  "scope": "Automatic PJL capabilities and cached SNMP discovery; existing print backends unchanged",
   "hardware_tested": true,
-  "version": "1.3.24",
+  "version": "1.3.26",
   "build_verified": false,
-  "verification": "Native pixel reconstructions PCL5/PS/XL lossless; host Pillow JPEG wrapper and fallback; Ghostscript nullpage PS where available; independent zlib round-trips. Minimal S3 Arduino 3.3.12 raster/JPEG sketch compiled and linked. WARMW00D confirmed full firmware running on S3, ordinary printing and all tested 600 dpi color IPP variants, including optional JPEG in PCL XL and PS. Earlier test builds confirmed BLE scanning, paper state and HP EWS. Full firmware build not independently reproduced here; no binary shipped.",
+  "verification": "Native parser/SNMP fixtures; CP2025 automatic Windows tray/duplex/color detection confirmed by WARMW00D. Full build not independently verified.",
   "maintenance": "stable-source-release",
   "host_tests_passed": true,
   "latest_firmware_build_verified": false,
-  "user_hardware_validation": "2026-12-20",
+  "user_hardware_validation": "2026-12-20: CP2025 auto SNMP and Windows driver detection; P2015 PJL replies on 1.3.25",
   "firmware_binaries_included": false
 }
