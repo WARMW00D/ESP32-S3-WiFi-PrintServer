@@ -1,6 +1,7 @@
 #include "DashboardHtml.h"
 /*
   ESP32-S3-PrintServer.ino
+  Версия: FirmwareVersion.h (PRINTSERVER_VERSION); VERSION.txt, CHANGELOG.md.
   ----------------------------------------------------------------
   WiFi -> USB Host мост для сетевого принтера (протестировано на HP-подобных
   USB-принтерах класса 0x07, обобщённое устройство "ESP32 Print Server") на плате ESP32-S3 N16R8 с двумя USB-C.
@@ -8,6 +9,9 @@
   Поддерживает:
     - RAW / JetDirect / AppSocket  -> TCP порт 9100
     - LPR / LPD (RFC 1179)         -> TCP порт 515
+    - IPP / AirPrint (PWG Raster/URF -> PCL XL, PCL 5, PS) -> TCP порт 631
+    - Веб-портал RU/EN, mDNS, SSDP/UPnP, SNMP, USB-статус и расходники
+    - Умный дом: IPP и BTHome BLE (телеметрия)
     - Автономная настройка WiFi через точку доступа, если не
       удалось подключиться к сохранённой сети (WiFiManager-style)
     - Сброс сохранённых WiFi-настроек удержанием кнопки (см. RESET_HOLD_MS)

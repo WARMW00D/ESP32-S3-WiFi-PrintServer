@@ -1,5 +1,5 @@
 #pragma once
-// Experimental IPP/AirPrint endpoint. No Apple/Mopria certification.
+// IPP/AirPrint endpoint. No Apple/Mopria certification.
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <mdns.h>
