@@ -55,7 +55,8 @@ struct Details {
 };
 inline std::vector<std::string> tokens(const std::string& b){
   std::istringstream in(b);std::vector<std::string> v;std::string t;
-  while(in>>t && v.size()<2048)v.push_back(t);return v;
+  while(in>>t && v.size()<2048)v.push_back(t);
+  return v;
 }
 inline bool fieldNumber(const std::vector<std::string>& v,const std::string& name,uint32_t& n){
   for(const auto& t:v)if(t.compare(0,name.size()+1,name+"=")==0)return number(t.substr(name.size()+1),n);

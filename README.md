@@ -1,10 +1,12 @@
 # ESP32-S3-PrintServer
 
-## Version 1.3.26
+## Version 1.3.27
+
+IPP query optimization: requested-attributes filtering, cached static attributes and PJL-derived profile. Advertises only compatible converter formats and resolutions. Validated by WARMW00D on a physical USB printer: 600 dpi RGB IPP, RAW printing, tray and simplex detection, and all four cached CMYK supply levels. After supply refresh, the full response was 4284 bytes; requesting two attributes returned 136 bytes (96.8% smaller). [IPP profile verification](IPP_PROFILE_TEST.md).
 
 SNMP discovery: PJL capabilities are queried 5 seconds after USB attach; cached memory, trays, languages, page count and available supplies are exposed to Windows. Disable automatic queries in Printer capabilities. Unknown values are not fabricated. Windows auto discovery validated by WARMW00D on CP2025. [PJL/SNMP](CAPABILITIES_TEST.md).
 
-Hardware-validated by WARMW00D: ordinary printing and 600 dpi color IPP/URF output in all three languages. Optional PCL XL and PostScript JPEG modes were also visually checked on the same document.
+Earlier hardware tests by WARMW00D validated ordinary printing and 600 dpi color IPP/URF output in all three languages. Optional PCL XL and PostScript JPEG modes were also visually checked on the same document.
 
 - Auto: **PCL XL → PCL 5 → PostScript**, based on the USB Device ID.
 - Lossless compression: adaptive PCL XL Raw/RLE/DeltaRow, continuous RGB PCL 5, PostScript Flate/RLE with white-area cropping.
@@ -68,7 +70,7 @@ converts scanlines into PCL 5, PCL XL or PostScript according to the USB command
 `_ipp._tcp` via mDNS. Printing via Android Default Print Service and HP Print Service Plugin
 has been verified; no Mopria or IPP Everywhere certification is claimed.
 
-Current scope: **A4 portrait, 300/600 dpi (600 default), monochrome or RGB, simplex or supported duplex, one copy, one active job**,
+Current scope: **A4 portrait, 300/600 dpi (filtered by PJL; default from compatible resolution), monochrome or RGB, simplex or supported duplex, one copy, one active job**,
 including multi-page documents. Supported PWG types are `black_1`,
 `sgray_1`, `sgray_8` and `srgb_8` (color profile), with ordered dithering for gray and 6.35 mm margins.
 
@@ -196,7 +198,7 @@ To test a new encoder, select its language in the portal and run `python tools/a
 
 1. Connect the USB printer and the PC to the same trusted LAN.
 2. In Windows Settings → Printers & scanners → Add device, select the USB printer's detected model. The mDNS hostname of the bridge is unchanged.
-3. Windows may take some time to install **Microsoft IPP Class Driver**. The printer properties may show that driver as the model; this is normal. Color, A4 and 300/600 dpi come from IPP capabilities.
+3. Windows may take some time to install **Microsoft IPP Class Driver**. The printer properties may show that driver as the model; this is normal. Color, A4 and supported resolutions come from IPP capabilities.
 4. Print the bundled [test.pdf](test.pdf). PWG Raster / URF are converted to the configured native printer language. No printer-specific driver is required for this mode, but the printer must accept the emitted raster commands. Host-based proprietary or unsupported printer languages still require a matching driver via RAW/LPR.
 
 **Manufacturer's printer driver (optional, RAW port 9100)**

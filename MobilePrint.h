@@ -4,6 +4,7 @@
 #include <ESPmDNS.h>
 #include <mdns.h>
 #include "IppCodec.h"
+#include "IppPrinterProfile.h"
 #include "IppHttpRoute.h"
 #include "SmartHomeTelemetry.h"
 #ifndef PRINTSERVER_DEBUG
@@ -25,15 +26,19 @@ class Server {
     if (!begun_) { listener_.begin(); listener_.setNoDelay(true); begun_ = true; }
   }
   // Configure before advertising, and only change capabilities between print jobs.
-  void configure(bool air, bool color, bool duplex, const char *model, const char *deviceId = "", OutputLanguage language=OutputLanguage::Pcl5, bool pjl=true, bool jpeg=false) {
+  void configure(bool air, bool color, bool duplex, const char *model, const char *deviceId = "", OutputLanguage language=OutputLanguage::Pcl5, bool pjl=true, bool jpeg=false, const pjlcap::Details* details=nullptr, uint32_t revision=0) {
     if (busy()) return;
     bool changed = air_ != air || color_ != color || duplex_ != duplex || model_ != model || deviceId_ != deviceId || language_!=language || usePjl_!=pjl;
+    if(profileRevision_!=revision){profileRevision_=revision;PrinterProfile next;next.fromPjl(details);if(!(next==profile_)){profile_=std::move(next);changed=true;}}
     if(language_!=language) Serial.printf("[IPP] Output language: %s\n",outputLanguageName(language));
     air_ = air; color_ = color; duplex_ = duplex; model_ = model; deviceId_ = deviceId;
     language_=language; usePjl_=pjl; jpeg_=jpeg;
+    if(changed) staticAttributes_.clear();
     if (changed && advertised_) advertise(host_.c_str(), true);
   }
   OutputLanguage outputLanguage() const { return language_; }
+  const PrinterProfile& printerProfile()const{return profile_;}
+  bool duplexEnabled()const{return duplex_;}
   void advertise(const char *hostname, bool replaceExisting = false) {
     // Replace registration when user changes capabilities or Wi-Fi reconnects.
     String h = hostname; host_ = h;
@@ -53,7 +58,7 @@ class Server {
     MDNS.addServiceTxt("ipp", "tcp", "Color", color_ ? "T" : "F");
     MDNS.addServiceTxt("ipp", "tcp", "Duplex", duplex_ ? "T" : "F");
     MDNS.addServiceTxt("ipp", "tcp", "UUID", uuid().substr(9).c_str());
-    if (air_) {
+    if (air_ && profile_.usable()) {
       MDNS.addServiceTxt("ipp", "tcp", "URF", urfCaps().c_str());
       esp_err_t err = mdns_service_subtype_add_for_host(nullptr, "_ipp", "_tcp", nullptr, "_universal");
       Serial.printf("[AirPrint] _universal subtype: %d\n", int(err));
@@ -110,7 +115,11 @@ class Server {
   std::string deviceId_;
   OutputLanguage language_=OutputLanguage::Pcl5;
   bool usePjl_=true, jpeg_=false;
-  bool canPrint() const { return language_!=OutputLanguage::None && ready_(); }
+  PrinterProfile profile_;
+  uint32_t profileRevision_=UINT32_MAX;
+  AttributeCache staticAttributes_;
+  std::string cacheAddress_;
+  bool canPrint() const { return profile_.usable() && language_!=OutputLanguage::None && ready_(); }
   uint8_t docRx_[4096];
   size_t rxPos_ = 0, rxLen_ = 0;
   uint64_t rxUs_ = 0, drainUs_ = 0;
@@ -121,18 +130,19 @@ class Server {
     return std::string("urn:uuid:45535032-0000-4000-8000-") + mac.c_str();
   }
   std::string urfCaps() const {
-    return std::string("W8,RS300-600") + (color_ ? ",SRGB24" : "") + (duplex_ ? ",DM1" : "");
+    return std::string("W8")+(profile_.dpiMask?","+profile_.urfResolution():std::string()) + (color_ ? ",SRGB24" : "") + (duplex_ ? ",DM1" : "");
   }
   uint16_t validate(const Request &q) const {
     if (q.status) return q.status;
     if (q.format == "image/urf" && !air_) return FormatUnsupported;
     if (q.color == "color" && !color_) return AttributesUnsupported;
     if (q.sides != "one-sided" && !duplex_) return AttributesUnsupported;
+    if (q.resolution && !profile_.supports(q.resolution)) return AttributesUnsupported;
     return Ok;
   }
   void prepareRaster(const Request &q) {
     rxPos_ = rxLen_ = 0; rxUs_ = drainUs_ = 0; rxReads_ = 0;
-    raster_.reset(); raster_.setLanguage(language_,usePjl_); raster_.setDuplex(q.sides.c_str()); raster_.setJpeg(jpeg_);
+    raster_.reset(); raster_.setResolutionMask(profile_.dpiMask); raster_.setLanguage(language_,usePjl_); raster_.setDuplex(q.sides.c_str()); raster_.setJpeg(jpeg_);
     raster_.setColor(color_ && q.color != "monochrome");
     raster_.setFormat(q.format == "image/urf");
   }
@@ -163,13 +173,19 @@ class Server {
     if (j) { j->state = 8; j->reason = reason; }
     raster_.abort(); flush_(); releaseActive();
   }
+  const Request* jobQuery_=nullptr;
   void appendJob(Response &r, const Job &j) {
-    r.group(2); r.integer("job-id", j.id);
+    size_t groupStart=r.bytes.size();r.group(2);
+    size_t start=r.bytes.size();r.integer("job-id", j.id);
     r.text(0x45, "job-uri", uri() + "/jobs/" + std::to_string(j.id));
     r.text(0x45, "job-printer-uri", uri());
     r.text(0x42, "job-name", j.name); r.text(0x42, "job-originating-user-name", j.user);
     r.integer("job-state", j.state, 0x23); r.text(0x44, "job-state-reasons", j.reason);
     r.integer("time-at-creation", j.created); r.integer("job-printer-up-time", millis()/1000);
+    if(j.state==9)r.text(0x41,"job-state-message","Transferred to USB; physical output not tracked");
+    if(jobQuery_ && jobQuery_->requestedSpecified){
+      AttributeCache a;if(a.build(r,start)){r.bytes.resize(start);a.append(r,*jobQuery_,true);if(r.bytes.size()==start)r.bytes.resize(groupStart);}
+    }
   }
   void mediaCollection(Response &r, const char *name) {
     r.beginCollection(name);
@@ -181,8 +197,7 @@ class Server {
     }
     r.endCollection();
   }
-  void printerAttributes(Response &r) {
-    r.group(4);
+  void buildStaticAttributes(Response &r) {
     r.text(0x45, "printer-uri-supported", uri());
     r.text(0x44, "uri-authentication-supported", "none");
     r.text(0x44, "uri-security-supported", "none");
@@ -207,21 +222,6 @@ class Server {
     r.text(0x45, "printer-uuid", uuid());
     r.text(0x41, "printer-location", "Local USB");
     r.text(0x45, "printer-more-info", std::string("http://") + address().c_str() + "/");
-    r.integer("printer-up-time", millis()/1000);
-    auto tele=telemetry_?telemetry_():smarthome::Status{};
-    bool printing=busy()||tele.running;
-    r.integer("printer-state", printing ? 4 : canPrint() ? 3 : 5, 0x23);
-    const char* reason=printing?"none":language_==OutputLanguage::None?"other":canPrint()?"none":"offline";
-    if(telemetry_){
-      if(!tele.connected)reason="offline";
-      else if(smarthome::empty(tele))reason="media-empty";
-      else if(smarthome::problem(tele))reason="other";
-      else if(tele.port<0&&!printing)reason="other";
-    }
-    r.text(0x44,"printer-state-reasons",reason);
-    if(telemetry_)smarthome::markerAttributes(r,tele);
-    r.boolean("printer-is-accepting-jobs", !busy() && canPrint());
-    r.integer("queued-job-count", busy() ? 1 : 0);
     r.text(0x44, "ipp-versions-supported", "1.1"); r.text(0x44, "", "2.0");
     bool first = true;
     for (uint16_t op : {PrintJob, ValidateJob, CreateJob, SendDocument, CancelJob, GetJobAttributes, GetJobs, GetPrinterAttributes}) {
@@ -233,7 +233,7 @@ class Server {
     r.text(0x49, "document-format-supported", "image/pwg-raster");
     if (air_) {
       r.text(0x49, "", "image/urf");
-      r.text(0x44, "urf-supported", "W8"); r.text(0x44, "", "RS300-600");
+      r.text(0x44, "urf-supported", "W8"); if(profile_.dpiMask)r.text(0x44, "", profile_.urfResolution());
       if (color_) r.text(0x44, "", "SRGB24");
       if (duplex_) r.text(0x44, "", "DM1");
     }
@@ -241,15 +241,17 @@ class Server {
     r.text(0x44, "pwg-raster-document-type-supported", "black_1");
     r.text(0x44, "", "sgray_1"); r.text(0x44, "", "sgray_8");
     if (color_) r.text(0x44, "", "srgb_8");
-    r.resolution("pwg-raster-document-resolution-supported", 600); r.resolution("", 300);
+    profile_.resolutions(r,"pwg-raster-document-resolution-supported");
     r.text(0x44, "pwg-raster-document-sheet-back", "normal");
-    r.resolution("printer-resolution-default", 600);
-    r.resolution("printer-resolution-supported", 600); r.resolution("", 300);
+    if(profile_.defaultDpi)r.resolution("printer-resolution-default",profile_.defaultDpi);
+    profile_.resolutions(r,"printer-resolution-supported");
     r.integer("copies-default", 1); r.range("copies-supported", 1, 1);
+    profile_.trays(r);
+    if(profile_.a4){
     r.text(0x44, "media-default", "iso_a4_210x297mm");
     r.text(0x44, "media-supported", "iso_a4_210x297mm");
-    r.text(0x44, "media-ready", "iso_a4_210x297mm");
-    mediaCollection(r, "media-col-default"); mediaCollection(r, "media-col-database"); mediaCollection(r, "media-col-ready");
+    r.text(0x44,"media-source-default","auto");r.text(0x44,"media-source-supported","auto");
+    mediaCollection(r, "media-col-default"); mediaCollection(r, "media-col-database");
     r.beginCollection("media-size-supported");
     r.member("x-dimension"); r.integer("", 21000); r.member("y-dimension"); r.integer("", 29700); r.endCollection();
     bool mf = true;
@@ -257,6 +259,7 @@ class Server {
       r.text(0x44, mf ? "media-col-supported" : "", m); mf = false;
     }
     for (const char *m : {"media-bottom-margin-supported", "media-left-margin-supported", "media-right-margin-supported", "media-top-margin-supported"}) r.integer(m, 635);
+    }
     r.text(0x44, "sides-default", "one-sided"); r.text(0x44, "sides-supported", "one-sided");
     if (duplex_) { r.text(0x44, "", "two-sided-long-edge"); r.text(0x44, "", "two-sided-short-edge"); }
     r.text(0x44, "print-color-mode-default", color_ ? "color" : "monochrome"); r.text(0x44, "print-color-mode-supported", "monochrome");
@@ -273,9 +276,65 @@ class Server {
     r.text(0x44, "multiple-operation-time-out-action", "abort-job");
     r.range("job-k-octets-supported", 0, 131072);
     bool jf = true;
-    for (const char *a : {"copies", "media", "media-col", "sides", "printer-resolution", "print-color-mode", "job-name"}) {
+    for (const char *a : {"copies", "media", "media-col", "media-source", "sides", "printer-resolution", "print-color-mode", "job-name"}) {
       r.text(0x44, jf ? "job-creation-attributes-supported" : "", a); jf = false;
     }
+  }
+  void printerAttributes(Response &r,const Request& q) {
+    size_t groupStart=r.bytes.size();r.group(4);
+    std::string addr=address().c_str();
+    if(staticAttributes_.empty()||cacheAddress_!=addr){
+      Request dummy;Response full(dummy);size_t start=full.bytes.size();
+      buildStaticAttributes(full);
+      staticAttributes_.build(full,start);cacheAddress_=addr;
+    }
+    staticAttributes_.append(r,q);
+    bool dynamic=false;
+    for(const char* name:{"printer-up-time","printer-state","printer-state-reasons","printer-is-accepting-jobs",
+      "queued-job-count","printer-supply","printer-supply-description","marker-names","marker-colors","marker-types","marker-levels","marker-high-levels","marker-low-levels","media-ready","media-col-ready"})
+      if(q.wants(name)){dynamic=true;break;}
+    if(dynamic){
+      Request dummy;Response live(dummy);size_t start=live.bytes.size();
+      buildDynamicAttributes(live);
+      AttributeCache cache;if(cache.build(live,start))cache.append(r,q);
+    }
+    if(r.bytes.size()==groupStart+1)r.bytes.resize(groupStart);
+  }
+  void buildDynamicAttributes(Response &r){
+    r.integer("printer-up-time", millis()/1000);
+    auto tele=telemetry_?telemetry_():smarthome::Status{};
+    bool printing=busy()||tele.running;
+    bool stopped=!canPrint() || (telemetry_ && (!tele.connected||smarthome::problem(tele)));
+    r.integer("printer-state", printing ? 4 : stopped ? 5 : 3, 0x23);
+    const char* reason=printing?"none":language_==OutputLanguage::None?"other":canPrint()?"none":"offline";
+    if(telemetry_){
+      if(!tele.connected)reason="offline";
+      else if(smarthome::empty(tele))reason="media-empty";
+      else if(smarthome::problem(tele))reason="other";
+      else if(tele.port<0&&!printing)reason="other";
+    }
+    r.text(0x44,"printer-state-reasons",reason);
+    if(telemetry_ && tele.connected){
+      smarthome::markerAttributes(r,tele);
+      bool first=true;
+      for(const auto& m:tele.markers){
+        const char* color=m.name=="Black"?"black":m.name=="Cyan"?"cyan":m.name=="Magenta"?"magenta":m.name=="Yellow"?"yellow":m.name=="Color"?"multi-color":nullptr;
+        if(!color)continue;
+        int level=m.level>=0&&m.level<=100?m.level:-2;
+        r.text(0x30,first?"printer-supply":"","type=unknown;maxcapacity=100;level="+std::to_string(level)+";colorantname="+color+";unit=percent;");
+        first=false;
+      }
+      first=true;
+      for(const auto& m:tele.markers){
+        if(m.name!="Black"&&m.name!="Cyan"&&m.name!="Magenta"&&m.name!="Yellow"&&m.name!="Color")continue;
+        r.text(0x41,first?"printer-supply-description":"",m.name);first=false;
+      }
+    }
+    r.boolean("printer-is-accepting-jobs", !busy() && canPrint());
+    r.integer("queued-job-count", busy() ? 1 : 0);
+    // Port status cannot tell which paper size is loaded in which tray.
+    r.text(0x12,"media-ready","");
+    r.text(0x12,"media-col-ready","");
   }
   void dispatch(Slot &s) {
     const Request &q = s.request;
@@ -284,19 +343,20 @@ class Server {
     const uint16_t validation = validate(q);
     if (validation) { status(s, validation, "Unsupported format or printer settings; use advertised A4 capabilities"); return; }
     switch (q.operation) {
-      case GetPrinterAttributes: { Response r(q); printerAttributes(r); respond(s, r); break; }
-      case ValidateJob: status(s, language_==OutputLanguage::None?ServiceUnavailable:Ok); break;
+      case GetPrinterAttributes: { Response r(q); printerAttributes(r,q); respond(s, r); break; }
+      case ValidateJob: status(s, language_==OutputLanguage::None||!profile_.usable()?ServiceUnavailable:Ok); break;
       case GetJobs: {
         Response r(q);
+        jobQuery_=&q;
         for (const auto &j : jobs_) {
           bool include = q.whichJobs == "all" || (q.whichJobs == "completed" ? j.state >= 7 : j.state < 7);
           if (j.id && include && (!q.myJobs || j.user == q.user)) appendJob(r, j);
         }
-        respond(s, r); break;
+        jobQuery_=nullptr;respond(s, r); break;
       }
       case GetJobAttributes: {
         Job *j = job(q.jobId); if (!j) { status(s, NotFound); break; }
-        Response r(q); appendJob(r, *j); respond(s, r); break;
+        Response r(q); jobQuery_=&q;appendJob(r, *j);jobQuery_=nullptr;respond(s, r); break;
       }
       case CancelJob: {
         Job *j = job(q.jobId); if (!j) { status(s, NotFound); break; }

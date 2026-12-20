@@ -257,6 +257,7 @@ uint32_t supplyUpdated=0;
 volatile uint32_t supplyGeneration=0;
 uint32_t supplyCacheGeneration=0;
 pjlcap::Cache pjlCapabilities;
+uint32_t ippProfileRevision=0;
 bool capabilityAuto=true;
 uint32_t capabilityGeneration=0,capabilityAttachedAt=0,capabilityLastJob=0;
 uint32_t capabilitySupplyAttempt=0;
@@ -1080,7 +1081,23 @@ void refreshMobilePrintProfile() {
   // PCL5 remains the preferred legacy backend; no manufacturer restriction.
   // PCL5c explicitly declares color; generic color support is a user setting.
   if(mobileProfile=="auto" && capabilities.pcl5c) color=true;
-  mobileIpp.configure(airprintEnabled, color, duplex, actualModel.c_str(), printerDeviceId.c_str(), language, capabilities.pjl, mobileJpeg);
+  // Positive CMY evidence from this device only; never carry over from another USB printer.
+  if(mobileProfile=="auto" && printerReady && supplyCacheGeneration==supplyGeneration &&
+     supplyUpdated && uint32_t(millis()-supplyUpdated)<86400000UL){
+    for(const auto& l:supplySnapshot.levels) {
+      if(strcmp(l.name,"Cyan")==0||strcmp(l.name,"Magenta")==0||strcmp(l.name,"Yellow")==0||strcmp(l.name,"Color")==0){
+        if(l.percent>=0&&l.percent<=100)color=true;
+      }
+    }
+  }
+  static uint32_t seenGeneration=UINT32_MAX,seenRevision=UINT32_MAX,profileRevision=0;
+  static bool seenReady=false;
+  bool valid=printerReady && pjlCapabilities.generation==supplyGeneration;
+  if(seenGeneration!=supplyGeneration||seenRevision!=ippProfileRevision||seenReady!=valid){
+    seenGeneration=supplyGeneration;seenRevision=ippProfileRevision;seenReady=valid;++profileRevision;
+  }
+  mobileIpp.configure(airprintEnabled, color, duplex, actualModel.c_str(), printerDeviceId.c_str(), language, capabilities.pjl, mobileJpeg,
+      valid?&pjlCapabilities.details:nullptr,profileRevision);
 }
 
 void handleAirPrintSettings() {
@@ -1130,6 +1147,19 @@ void handleAirPrintSettings() {
     "<form action='/printer-pjl' method='POST'><button class='menu-btn'><span data-ru='Опросить PJL'>PJL status</span></button></form>"
     "<p><a class='menu-btn' href='/supplies'><span data-ru='Расходные материалы'>Supplies</span></a> "
     "<a class='menu-btn' href='/capabilities'><span data-ru='Возможности принтера'>Printer capabilities</span></a></p>";
+  const auto& ippProfile=mobileIpp.printerProfile();
+  page+="<h3><span data-ru='Активные возможности IPP'>Active IPP capabilities</span></h3><p><span data-ru='Разрешение'>Resolution</span>: ";
+  if(ippProfile.supports(300))page+="300 ";
+  if(ippProfile.supports(600))page+="600 ";
+  page+=ippProfile.dpiMask?String("dpi"):portalLabel("Unavailable","Недоступно");
+  page+="<br><span data-ru='Формат'>Media</span>: ";
+  page+=ippProfile.a4?String("A4"):portalLabel("Unavailable","Недоступно");
+  page+="<br><span data-ru='Дуплекс'>Duplex</span>: ";
+  page+=mobileIpp.duplexEnabled()?portalLabel("Yes","Да"):portalLabel("No","Нет");
+  page+="<br><span data-ru='Лотки (выбор автоматически)'>Trays (automatic selection)</span>: ";
+  if(ippProfile.inputs.empty())page+=portalLabel("Unknown","Нет данных");
+  else for(const auto& name:ippProfile.inputs)page+=String(name.c_str())+" ";
+  page+="</p><p><small><span data-ru='Только совместимые с конвертером возможности; фактический размер бумаги в лотке неизвестен.'>Only capabilities supported by the converter; actual loaded paper size is unknown.</span></small></p>";
   auto langs=printerdiscovery::languagesFromId(printerDeviceId.c_str());
   String langList=String(langs.declared.c_str());
   langList.replace("&","&amp;"); langList.replace("<","&lt;"); langList.replace(">","&gt;");
@@ -2212,6 +2242,8 @@ void handleSupplyRefresh(){
 }
 smarthome::Status smartStatus(){
   smarthome::Status st;
+  static uint32_t markerGeneration=UINT32_MAX;
+  if(markerGeneration!=supplyGeneration){markerGeneration=supplyGeneration;smartMarkers.clear();}
   st.connected=printerReady;st.port=printerReady?usbPortStatus:-1;st.running=printerIsBusyPrinting || mobileIpp.busy() || currentLedState==LED_STATE_PRINTING;
   for(auto& m:smartMarkers)m.level=-2;
   if(supplyCacheValid()&&supplyUpdated&&uint32_t(millis()-supplyUpdated)<86400000UL){
@@ -2363,7 +2395,7 @@ bool capabilityRead(int i){
     pjlcap::parseConfig(pjlCapabilities.replies[1].raw,d);
     pjlcap::parseMemory(pjlCapabilities.replies[2].raw,d);
     pjlcap::parseVariables(pjlCapabilities.replies[5].raw,d);
-    pjlCapabilities.details=std::move(d);
+    pjlCapabilities.details=std::move(d);++ippProfileRevision;
   }
   return r.state=="complete";
 }

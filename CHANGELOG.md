@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.27 — IPP profile source release (2026-12-20)
+
+- Filter named IPP attributes and group requests, preserving multivalue and nested collections. Cache static encoding and invalidate on model, profile or IP change.
+- Derive A4/resolution intersection and tray inventory from per-device PJL; keep automatic tray selection and manual color/duplex overrides.
+- Live status, normalized printer-supply/marker arrays, unknown loaded media; job completion means USB transfer, not physical delivery.
+- Preserve existing encoder and USB stream policy; reject disallowed raster resolutions before output. Hardware-validated source release; no binary.
+
+- Hardware test: 4284-byte full IPP response with CMYK levels, 136-byte two-attribute response; 600 dpi RGB PCL XL job transferred to USB in 52.3 s, RAW job and USB re-enumeration successful.
+
 ## 1.3.26 — SNMP discovery source release (2026-12-20)
 
 - One PJL query per loop after 5-second attach delay, optional in portal; stop automatic PJL sequence on failure.

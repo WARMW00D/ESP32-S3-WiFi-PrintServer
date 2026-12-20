@@ -26,6 +26,28 @@ struct Request {
   bool lastDocument = true;
   std::string whichJobs = "not-completed";
   bool myJobs = false;
+  uint32_t resolution = 0;
+  bool requestedSpecified = false;
+  std::vector<std::string> requested;
+  bool wants(const std::string& name, bool job=false) const {
+    if(!requestedSpecified) return true;
+    bool groupTemplate=false, groupDescription=false;
+    for(const auto& v:requested){
+      if(v=="all" || v==name)return true;
+      if(v=="job-template")groupTemplate=true;
+      if(v==(job?"job-description":"printer-description"))groupDescription=true;
+    }
+    if(!groupTemplate&&!groupDescription)return false;
+    static const char* templates[]={"copies","media","media-col","media-source","sides","printer-resolution",
+      "print-color-mode","print-quality","orientation-requested","number-up","finishings",
+      "multiple-document-handling","page-ranges","job-hold-until"};
+    bool jt=false;
+    for(const char* x:templates){
+      std::string prefix=x;
+      if(name==prefix || name.compare(0,prefix.size()+1,prefix+"-")==0){jt=true;break;}
+    }
+    return jt?groupTemplate:groupDescription;
+  }
 };
 
 class RequestParser {
@@ -70,6 +92,7 @@ class RequestParser {
       else if (tag == 0x37) { if (!collection_) return -1; --collection_; }
       else if (collection_) {
         if (tag == 0x4a) member_ = std::string(reinterpret_cast<const char *>(value), valueLen);
+        else if(member_=="media-source" && (tag!=0x44 || std::string(reinterpret_cast<const char*>(value),valueLen)!="auto")) req_.status=AttributesUnsupported;
         else if (member_ == "x-dimension" || member_ == "y-dimension") {
           uint32_t expected = member_ == "x-dimension" ? 21000 : 29700;
           if (tag != 0x21 || valueLen != 4 || be32(value) != expected) req_.status = AttributesUnsupported;
@@ -94,7 +117,13 @@ class RequestParser {
   void parse(const std::string &name, uint8_t tag, const uint8_t *p, size_t n) {
     const std::string value(reinterpret_cast<const char *>(p), n);
     auto unsupported = [&]() { if (!req_.status) req_.status = AttributesUnsupported; };
-    if (name == "document-format") {
+    if (name == "requested-attributes") {
+      if(group_!=1 || tag!=0x44 || !n || n>255 || req_.requested.size()>=128){
+        req_.status=BadRequest;return;
+      }
+      req_.requestedSpecified=true;
+      req_.requested.push_back(value);
+    } else if (name == "document-format") {
       if (tag != 0x49) { req_.status = BadRequest; return; }
       req_.format = value; req_.formatSpecified = true;
       if (value != "image/pwg-raster" && value != "image/urf") req_.status = FormatUnsupported;
@@ -134,8 +163,11 @@ class RequestParser {
       if (value != "monochrome" && value != "auto" && value != "color") unsupported();
       else req_.color = value;
     }
-    else if (name == "printer-resolution" &&
-             (tag != 0x32 || n != 9 || (be32(p) != 300 && be32(p) != 600) || be32(p+4) != be32(p) || p[8] != 3)) unsupported();
+    else if (name == "printer-resolution") {
+      if(tag != 0x32 || n != 9 || (be32(p)!=300 && be32(p)!=600) || be32(p+4)!=be32(p) || p[8]!=3) unsupported();
+      else req_.resolution=be32(p);
+    }
+    else if (name == "media-source" && value!="auto") unsupported();
     else if (name == "number-up" && (tag != 0x21 || n != 4 || be32(p) != 1)) unsupported();
     else if (name == "finishings" && (tag != 0x23 || n != 4 || be32(p) != 3)) unsupported();
     else if (name == "print-quality" && (tag != 0x23 || n != 4 || (be32(p) != 4 && be32(p) != 5))) unsupported();
@@ -180,6 +212,44 @@ class Response {
   void member(const char *name) { text(0x4a, "", name); }
   void endCollection() { attr(0x37, "", reinterpret_cast<const uint8_t *>(""), 0); }
   void end() { group(3); }
+};
+
+class AttributeCache {
+  struct Span {std::string name;size_t begin,end;};
+  std::vector<uint8_t> data_;
+  std::vector<Span> spans_;
+ public:
+  bool empty()const{return spans_.empty();}
+  void clear(){data_.clear();spans_.clear();}
+  bool build(const Response& r,size_t from){
+    clear();
+    if(from>r.bytes.size())return false;
+    data_.assign(r.bytes.begin()+from,r.bytes.end());
+    size_t pos=0;unsigned depth=0;
+    while(pos<data_.size()){
+      size_t start=pos;
+      if(data_.size()-pos<5){clear();return false;}
+      uint8_t tag=data_[pos++];uint16_t nl=be16(data_.data()+pos);pos+=2;
+      if(tag<0x10 || data_.size()-pos<size_t(nl)+2){clear();return false;}
+      if(!depth && nl){
+        if(!spans_.empty())spans_.back().end=start;
+        spans_.push_back({std::string((const char*)data_.data()+pos,nl),start,0});
+      }
+      if(spans_.empty()){clear();return false;}
+      pos+=nl;uint16_t vl=be16(data_.data()+pos);pos+=2;
+      if(data_.size()-pos<vl){clear();return false;}
+      pos+=vl;
+      if(tag==0x34)++depth;
+      if(tag==0x37){if(!depth){clear();return false;}--depth;}
+    }
+    if(depth||spans_.empty()){clear();return false;}
+    spans_.back().end=pos;return true;
+  }
+  void append(Response& r,const Request& q,bool job=false)const{
+    for(const auto& a:spans_)if(q.wants(a.name,job))
+      r.bytes.insert(r.bytes.end(),data_.begin()+a.begin,data_.begin()+a.end);
+  }
+  size_t encodedBytes()const{return data_.size();}
 };
 } // namespace mobileprint
 

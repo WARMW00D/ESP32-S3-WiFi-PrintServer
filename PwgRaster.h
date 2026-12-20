@@ -144,6 +144,7 @@ class PwgRaster {
 
   void setLanguage(OutputLanguage language, bool pjl=true) { language_=language; usePjl_=pjl; }
   OutputLanguage language() const { return language_; }
+  void setResolutionMask(unsigned mask){resolutionMask_=mask;}
   void setColor(bool enable) { allowColor_ = enable; }
   void setFormat(bool urf) { format_ = urf ? 1 : 0; }
 
@@ -362,6 +363,7 @@ class PwgRaster {
   uint8_t out_[1024];                   // USB output buffer (16 packets of 64)
   size_t outLen_ = 0;
   uint32_t blankRows_ = 0;
+  unsigned resolutionMask_=3;
   uint32_t dpi_ = 300, margin_ = 75; // 6.35 mm: dpi / 4
   uint32_t width_ = 0, height_ = 0, depth_ = 0, colorSpace_ = 0;
   uint32_t bytesPerLine_ = 0, row_, pages_;
@@ -921,6 +923,7 @@ class PwgRaster {
     const bool geometry = dpi_ == 300
       ? width_ >= 2480 && width_ <= 2481 && height_ >= 3507 && height_ <= 3508
       : dpi_ == 600 && width_ >= 4960 && width_ <= 4961 && height_ >= 7015 && height_ <= 7016;
+    if((dpi_==300 && !(resolutionMask_&1)) || (dpi_==600 && !(resolutionMask_&2)))return fail("Resolution not advertised for this printer");
     if (!geometry || (!urf_ && be32(header_ + 280) != dpi_) || bytesPerLine_ > sizeof(rowData_))
       return fail("Only full-page A4 at 300 or 600 dpi is supported");
     // CUPS/PWG sets Duplex at +272 and Tumble at +368 for two-sided jobs.
