@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.3.31 — S3 source release (2026-12-21)
+
+- Restore the exact PCL5 and PCL XL DeltaRow routines from 1.3.29 after hardware timing showed a regression.
+- Keep accelerated Flate, 8 KiB USB blocks, DMA fallback, 32/64 KiB queues, 32 KiB XL band and the dual-core design unchanged.
+- Native pipeline and 1200 dpi exact-pixel checks pass; legacy tests/run.sh fails a fixed compression-mode assertion on a white 300 dpi raster. User physical validation: CP2025 600 dpi XL 25.643 s, PCL5 24.480 s, PS 30.143 s; Microsoft IPP, RAW/LPR successful. P2015d mono 1200 dpi XL 29.890 s, PS 30.986 s; PCL5 1200 dpi rejected. No bundled firmware binary; C6 unchanged.
+- Refresh bilingual portal previews from firmware HTML.
+
+## 1.3.30 — S3 compression and USB block-size test
+
+- Accelerate fixed-Huffman Flate (lookup codes, bounded match skipping, rolling three-byte hash and batched Adler-32) and PCL5/XL DeltaRow equal runs while preserving exact compressed output.
+- IPP output blocks and requested USB DMA slot size 8 KiB, output PSRAM queue 64 KiB, input 32 KiB unchanged. Four USB slots; fallback to 4 KiB slots on allocation failure, compile-time A/B flag. RAW/LPR network chunk remains 4 KiB.
+- Retain 32 KiB XL band, lossless encoders and existing priority. Hardware 600 dpi IPP: XL 26.134 s, PCL5 24.941 s, PS 29.941 s; 8 KiB DMA confirmed, zero USB errors. Flate faster, DeltaRow slower. 1200 dpi physical validation pending. C6 unchanged.
+
+## 1.3.29 — S3 dual-core IPP test
+
+- Remove optional lossy JPEG encoding (portal, NVS and encoder); retain lossless compression and transparent RAW/LPR forwarding.
+- Raster conversion worker on the opposite core; bounded 64 KiB PSRAM queues, single-core fallback and main-loop-only USB/TCP calls.
+- Profile receive, feed/drain, span, RLE, delta, Flate, queue waits and USB submission/flush; 32 KiB default compressed XL band, configurable 32/64/128/256 KiB.
+- Native stream/pixel and failure-path tests pass. Physical 600 dpi IPP: XL 26.378 s, PCL5 25.196 s, PS 35.875 s; 1200 dpi physical validation pending. No C6 changes.
+
+## 1.3.28 — S3 resolution and stream test
+
+- IPP 600 dpi default, conditional 1200 dpi (PJL + PSRAM + XL/PS), reject 300 dpi.
+- 4 KiB IPP output writes, 8 KiB receive buffer, up to 128 KiB compressed XL band in PSRAM, faster raster span and row encoding.
+- Native pixel roundtrips and IPP profile validation pass. Physical 600 dpi tests: PCL5 34.702 s, PCL XL 44.698 s, PostScript 48.371 s; JPEG was slower on the test document. 1200 dpi physical validation pending. No C6 changes.
+
 ## 1.3.27 — IPP profile source release (2026-12-20)
 
 - Filter named IPP attributes and group requests, preserving multivalue and nested collections. Cache static encoding and invalidate on model, profile or IP change.

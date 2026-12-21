@@ -38,9 +38,9 @@ int main(){
   PrinterProfile cp;cp.fromPjl(&d);assert(cp.dpiMask==2&&cp.defaultDpi==600&&cp.urfResolution()=="RS600"&&cp.inputs.size()==2);
   Response trays(q);cp.trays(trays);assert(contains(trays,"INTRAY1")&&contains(trays,"INTRAY2")&&contains(trays,"NORMAL"));
   d.resolutions={300,600,1200};d.defaultDpi=1200;PrinterProfile p2015;p2015.fromPjl(&d);
-  assert(p2015.supports(300)&&p2015.supports(600)&&!p2015.supports(1200)&&p2015.defaultDpi==600);
-  d.resolutions={1200};p2015.fromPjl(&d);assert(!p2015.usable());
+  assert(!p2015.supports(300)&&p2015.supports(600)&&p2015.supports(1200)&&p2015.defaultDpi==600);
+  d.resolutions={1200};p2015.fromPjl(&d);assert(p2015.usable()&&p2015.defaultDpi==1200);p2015.fromPjl(&d,false);assert(!p2015.usable());
   d.papers={"LETTER"};d.resolutions={600};p2015.fromPjl(&d);assert(!p2015.usable());
-  p2015.fromPjl(nullptr);assert(p2015.usable()&&p2015.inputs.empty()&&p2015.dpiMask==3);
+  p2015.fromPjl(nullptr);assert(p2015.usable()&&p2015.inputs.empty()&&p2015.dpiMask==2);
   printf("PASS: named/group filtering, nested collections, repeated values, resolution intersection, unplug reset\n");
 }

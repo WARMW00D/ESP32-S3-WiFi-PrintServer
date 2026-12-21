@@ -1,3 +1,3 @@
-ESP32-S3-PrintServer — 1.3.27
-IPP profile / Профиль IPP
+ESP32-S3-PrintServer — 1.3.31
+User-validated source release / проверенная версия исходников
 Сборка: README_ru.md / Build: README.md.

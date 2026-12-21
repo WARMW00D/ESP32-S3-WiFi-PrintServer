@@ -1,4 +1,6 @@
 # ESP32-S3 v1.3.24 — compression and validation
+
+> Historical test notes for 1.3.28 and earlier. JPEG encoder and its tests were removed in 1.3.29. Current test: [IPP_DUAL_CORE_TEST.md](IPP_DUAL_CORE_TEST.md).
 Stable source release; C6 unchanged.
 
 ## PCL5

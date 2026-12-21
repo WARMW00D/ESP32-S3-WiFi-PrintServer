@@ -27,7 +27,7 @@ static bool has(const std::vector<uint8_t>& v,const char* s){return std::search(
 int main(){
   static Server s(writer,ready,flush,activity);s.begin();s.setTelemetry(tele);
   pjlcap::Details d;d.configKnown=true;d.papers={"A4","LETTER"};d.inputs={{"INTRAY1","MP"},{"INTRAY2","PC"}};d.variablesKnown=true;d.resolutions={600};d.defaultDpi=600;
-  s.configure(true,true,false,"Printer A","MFG:HP;MDL:A;CMD:PCLXL;",OutputLanguage::PclXL,true,false,&d,1);
+  s.configure(true,true,false,"Printer A","MFG:HP;MDL:A;CMD:PCLXL;",OutputLanguage::PclXL,true,&d,1);
   auto full=query(s,GetPrinterAttributes);
   auto filtered=query(s,GetPrinterAttributes,{"printer-name","printer-state"});
   assert(be16(full.data()+2)==0&&be16(filtered.data()+2)==0);
@@ -40,11 +40,17 @@ int main(){
   assert(be16(query(s,ValidateJob,{},300).data()+2)==AttributesUnsupported);
   assert(be16(query(s,ValidateJob,{},600).data()+2)==Ok);
   live.port=0x38;assert(has(query(s,GetPrinterAttributes,{"printer-state-reasons"}),"media-empty"));
-  d.resolutions={300,600,1200};d.inputs={{"NEWTRAY","PC"}};s.configure(true,false,true,"Printer B","MFG:HP;MDL:B;CMD:PCLXL;",OutputLanguage::PclXL,true,false,&d,2);
+  d.resolutions={300,600,1200};d.inputs={{"NEWTRAY","PC"}};s.configure(true,false,true,"Printer B","MFG:HP;MDL:B;CMD:PCLXL;",OutputLanguage::PclXL,true,&d,2);
   auto swapped=query(s,GetPrinterAttributes,{"printer-name","urf-supported","printer-input-tray"});
-  assert(has(swapped,"Printer B")&&!has(swapped,"Printer A")&&has(swapped,"RS300-600")&&has(swapped,"NEWTRAY")&&!has(swapped,"INTRAY2"));
-  assert(be16(query(s,ValidateJob,{},300).data()+2)==Ok);
+  assert(has(swapped,"Printer B")&&!has(swapped,"Printer A")&&has(swapped,"RS600-1200")&&has(swapped,"NEWTRAY")&&!has(swapped,"INTRAY2"));
+  assert(be16(query(s,ValidateJob,{},300).data()+2)==AttributesUnsupported);
+  assert(be16(query(s,ValidateJob,{},1200).data()+2)==Ok);
+  s.configure(true,false,true,"Printer B","MFG:HP;MDL:B;CMD:PCLXL;",OutputLanguage::Pcl5,true,&d,2);
+  assert(!has(query(s,GetPrinterAttributes),"RS600-1200"));
   assert(be16(query(s,ValidateJob,{},1200).data()+2)==AttributesUnsupported);
+  s.configure(true,false,true,"Printer B","MFG:HP;MDL:B;CMD:PCLXL;",OutputLanguage::PostScript,true,&d,2);
+  assert(has(query(s,GetPrinterAttributes),"RS600-1200"));
+  assert(be16(query(s,ValidateJob,{},1200).data()+2)==Ok);
   auto unknown=query(s,GetPrinterAttributes,{"no-such-attribute"});assert(unknown.back()==3&&!has(unknown,"printer-name"));
   printf("PASS: live HTTP/IPP filter: complete %zu B, two attributes %zu B; dynamic markers and hot-swap profile\n",full.size(),filtered.size());
 }

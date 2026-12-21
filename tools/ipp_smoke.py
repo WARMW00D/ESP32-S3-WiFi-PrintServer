@@ -22,7 +22,7 @@ def request(host, operation):
             + attribute(0x45, "printer-uri", f"ipp://{host}:631/ipp/print"))
 
 def calibration(dpi=600):
-    width, height = (4960,7016) if dpi == 600 else (2480,3508)
+    width, height = (9921,14032) if dpi == 1200 else (4960,7016)
     scale = dpi // 300
     header = bytearray(1796)
     for offset, value in {276: dpi, 280: dpi, 340: 1, 372: width, 376: height,
@@ -99,7 +99,7 @@ def main():
     parser.add_argument("host", help="ESP32 IP address, without a URL scheme")
     parser.add_argument("--print", action="store_true", help="send one A4 calibration page")
     parser.add_argument("--chunked", action="store_true", help="exercise HTTP chunked framing")
-    parser.add_argument("--dpi",type=int,choices=[300,600],default=600)
+    parser.add_argument("--dpi",type=int,choices=[600,1200],default=600)
     args = parser.parse_args()
     body = request(args.host, 2 if args.print else 11)
     if args.print:

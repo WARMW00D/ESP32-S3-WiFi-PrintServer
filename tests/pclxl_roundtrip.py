@@ -16,7 +16,7 @@ def runs(row,pix):
         out.append(257-k if k>1 else 0);out+=row[a:a+k*pix];i+=k
     return bytes(out)
 def fixture(path,dpi,color,blank=False,fmt="pwg",stress=False):
-    w,h=(2481,3508) if dpi==300 else (4961,7016)
+    w,h=(2481,3508) if dpi==300 else (9921,14032) if dpi==1200 else (4961,7016)
     m=dpi//4;ow=w-2*m;rb=w*3 if color else (w+7)//8;white=b'\xff'*rb
     rows={};expected={};rng=random.Random(938)
     if not blank:

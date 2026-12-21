@@ -140,6 +140,7 @@ const uint32_t IO_TIMEOUT_MS = 10000;
 #endif
 static constexpr uint32_t STREAM_USB_STALL_MS = 30000;
 static bool streamIsIpp = false;
+static bool ippSlotLogged = false;
 static bool streamAutoZlp = false;
 static bool mobileUsbFailed = false;
 static bool mobileFlushDone = false;
@@ -219,7 +220,6 @@ WebServer configServer(80); // теперь работает ПОСТОЯННО 
 Preferences prefs;
 bool airprintEnabled = true;
 String mobileProfile = "auto", mobileDuplex = "auto", mobileLanguage = "auto";
-bool mobileJpeg = false;
 Adafruit_NeoPixel pixel(RGB_LED_COUNT, RGB_LED_PIN, NEO_GRB + NEO_KHZ800);
 
 #if ENABLE_OLED_DISPLAY
@@ -1096,7 +1096,7 @@ void refreshMobilePrintProfile() {
   if(seenGeneration!=supplyGeneration||seenRevision!=ippProfileRevision||seenReady!=valid){
     seenGeneration=supplyGeneration;seenRevision=ippProfileRevision;seenReady=valid;++profileRevision;
   }
-  mobileIpp.configure(airprintEnabled, color, duplex, actualModel.c_str(), printerDeviceId.c_str(), language, capabilities.pjl, mobileJpeg,
+  mobileIpp.configure(airprintEnabled, color, duplex, actualModel.c_str(), printerDeviceId.c_str(), language, capabilities.pjl,
       valid?&pjlCapabilities.details:nullptr,profileRevision);
 }
 
@@ -1136,12 +1136,6 @@ void handleAirPrintSettings() {
     page += "</option>";
   }
   page += "</select></label>";
-  if(mobileprint::PwgRaster::jpegAvailable()) {
-    page += "<label><input type='checkbox' name='jpeg' value='1' ";
-    if(mobileJpeg)page += "checked";
-    page += "> <span data-ru='JPEG для цветных фото (PCL XL / PS, с потерями)'>JPEG for color photos (PCL XL / PS, lossy)</span>"
-      "<br><small><span data-ru='Качество 90, 4:4:4. По умолчанию выключено; при нехватке памяти — без потерь.'>Quality 90, 4:4:4. Off by default; lossless fallback on low memory.</span></small></label>";
-  }
   page += "<button class='menu-btn'><span data-ru='Сохранить'>Save</span></button></form>"
     "<h2><span data-ru='Диагностика принтера'>Printer diagnostics</span></h2><p><span data-ru='Статус USB опрашивается автоматически. PJL может разбудить принтер.'>USB status is polled automatically. PJL can wake the printer.</span></p>"
     "<form action='/printer-pjl' method='POST'><button class='menu-btn'><span data-ru='Опросить PJL'>PJL status</span></button></form>"
@@ -1149,8 +1143,9 @@ void handleAirPrintSettings() {
     "<a class='menu-btn' href='/capabilities'><span data-ru='Возможности принтера'>Printer capabilities</span></a></p>";
   const auto& ippProfile=mobileIpp.printerProfile();
   page+="<h3><span data-ru='Активные возможности IPP'>Active IPP capabilities</span></h3><p><span data-ru='Разрешение'>Resolution</span>: ";
-  if(ippProfile.supports(300))page+="300 ";
+
   if(ippProfile.supports(600))page+="600 ";
+  if(ippProfile.supports(1200))page+="1200 ";
   page+=ippProfile.dpiMask?String("dpi"):portalLabel("Unavailable","Недоступно");
   page+="<br><span data-ru='Формат'>Media</span>: ";
   page+=ippProfile.a4?String("A4"):portalLabel("Unavailable","Недоступно");
@@ -1187,9 +1182,9 @@ void handleAirPrintSave() {
   if (!(p == "auto" || p == "mono" || p == "color") || !(d == "auto" || d == "off" || d == "on") || !(lang=="auto" || lang=="pcl5" || lang=="pcl6" || lang=="ps")) {
     configServer.send(400, "text/plain", "Bad settings"); return;
   }
-  airprintEnabled = configServer.hasArg("air"); mobileProfile = p; mobileDuplex = d; mobileLanguage=lang; mobileJpeg=mobileprint::PwgRaster::jpegAvailable() && configServer.hasArg("jpeg");
+  airprintEnabled = configServer.hasArg("air"); mobileProfile = p; mobileDuplex = d; mobileLanguage=lang;
   prefs.begin("mobileprint", false);
-  prefs.putBool("air", airprintEnabled); prefs.putString("profile", p); prefs.putString("duplex", d); prefs.putString("language",lang); prefs.putBool("jpeg",mobileJpeg); prefs.end();
+  prefs.putBool("air", airprintEnabled); prefs.putString("profile", p); prefs.putString("duplex", d); prefs.putString("language",lang); prefs.remove("jpeg"); prefs.end();
   refreshMobilePrintProfile();
   configServer.sendHeader("Location", "/airprint"); configServer.send(303);
 }
@@ -1211,7 +1206,6 @@ void handleApiStatus() {
   j += "\"deviceId\":\"" + jsonEscape(printerDeviceId) + "\",";
   auto langs=printerdiscovery::languagesFromId(printerDeviceId.c_str());
   j += "\"languages\":\"" + jsonEscape(String(langs.declared.c_str())) + "\",";
-  j += "\"ippJpegEnabled\":" + String(mobileJpeg?"true":"false") + ",";
   j += "\"ippLanguageSetting\":\"" + jsonEscape(mobileLanguage) + "\",";
   j += "\"ippOutputLanguage\":\"" + String(mobileprint::outputLanguageName(mobileIpp.outputLanguage())) + "\",";
   j += "\"pcl5Declaration\":\"" + String(langs.pcl5Declaration()) + "\",";
@@ -1729,7 +1723,17 @@ void onUsbDeviceConnected(const EspUsbHostDeviceInfo &device) {
     // задаётся явно (см. sendToPrinter), что даёт принтеру гораздо
     // больше времени "отдышаться", не рискуя при этом задвоить уже
     // ушедшие на шину данные (в отличие от прежнего retry с нуля).
-    if (!usb.vendorWriteQueueBegin(4, CHUNK_SIZE, device.address)) {
+    // 8 KiB for IPP by default, while RAW/LPR retain their 4 KiB
+    // network chunk. Retry the previously tested DMA size on allocation failure.
+    size_t dmaSlot=mobileprint::RasterOutputBlock;
+    bool queueOk=usb.vendorWriteQueueBegin(4,dmaSlot,device.address);
+    if(!queueOk && dmaSlot>CHUNK_SIZE){
+      usb.vendorWriteQueueEnd(device.address);
+      dmaSlot=CHUNK_SIZE;
+      queueOk=usb.vendorWriteQueueBegin(4,dmaSlot,device.address);
+    }
+    if(queueOk)Serial.printf("[USB] Write queue: 4 slots, requested %u bytes/slot\n",unsigned(dmaSlot));
+    if (!queueOk) {
       Serial.println("[USB] Не удалось создать очередь записи — печать может быть менее устойчивой "
                       "к медленным ответам принтера.");
     }
@@ -1905,6 +1909,9 @@ bool sendToPrinter(const uint8_t *data, size_t len) {
       return false;
     }
 
+    if(streamIsIpp && !ippSlotLogged){
+      Serial.printf("[USB] IPP DMA slot=%u bytes\n",unsigned(capacity));ippSlotLogged=true;
+    }
     size_t n = (len - offset) < capacity ? (len - offset) : capacity;
     memcpy(buf, data + offset, n);
 
@@ -2677,7 +2684,7 @@ bool mobileFlush() {
 }
 void mobileActivity(bool active) {
   if(active) {
-    mobileUsbFailed=false;mobileFlushDone=false;mobileFlushResult=false;
+    mobileUsbFailed=false;mobileFlushDone=false;mobileFlushResult=false;ippSlotLogged=false;
     beginUsbStream(nullptr,true);
     logUsbWriteQueue("IPP start",streamUsbAddress);
     setLedState(LED_STATE_PRINTING);
@@ -2942,7 +2949,7 @@ void setup() {
   prefs.begin("mobileprint", true);
   airprintEnabled = prefs.getBool("air", true);
   mobileProfile = prefs.getString("profile", "auto");
-  mobileDuplex = prefs.getString("duplex", "auto"); mobileLanguage=prefs.getString("language","auto"); mobileJpeg=prefs.getBool("jpeg",false) && mobileprint::PwgRaster::jpegAvailable(); prefs.end();
+  mobileDuplex = prefs.getString("duplex", "auto"); mobileLanguage=prefs.getString("language","auto"); prefs.end();
   refreshMobilePrintProfile();
   loadWifiCredentials();
   loadUiLanguage(); // читаем сохранённый язык интерфейса (по умолчанию — русский)
@@ -3039,5 +3046,5 @@ void loop() {
   updateOledIp(WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : WiFi.softAPIP().toString());
 #endif
 
-  delay(5);
+  delay(mobileIpp.busy()?1:5);
 }

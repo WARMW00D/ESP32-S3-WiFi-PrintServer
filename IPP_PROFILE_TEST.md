@@ -1,4 +1,6 @@
 # IPP profile / Профиль IPP — 1.3.27
+
+Historical 1.3.27 test. For the new 1.3.28 resolution policy see [IPP_1200_SPEED_TEST.md](IPP_1200_SPEED_TEST.md).
  
 This is the verification guide for the 1.3.27 S3 source release. C6 is unchanged.
 

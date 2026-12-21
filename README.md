@@ -1,22 +1,36 @@
 # ESP32-S3-PrintServer
 
-## Version 1.3.27
+## Version 1.3.31
+
+Source release: IPP defaults to 600 dpi; 1200 dpi is enabled only with PJL confirmation, sufficient PSRAM and PCL XL/PostScript. 300 dpi is no longer advertised or accepted. The verified dual-core IPP design retains accelerated lossless Flate, 8 KiB output blocks, 32/64 KiB PSRAM input/output queues and a 4 KiB DMA allocation fallback. PCL5/XL DeltaRow reverts to the 1.3.29 scalar scan after physical timing showed a regression in 1.3.30. JPEG remains removed; the compressed PCL XL band remains 32 KiB. [Test results](IPP_DELTA_ROLLBACK_TEST.md).
 
 IPP query optimization: requested-attributes filtering, cached static attributes and PJL-derived profile. Advertises only compatible converter formats and resolutions. Validated by WARMW00D on a physical USB printer: 600 dpi RGB IPP, RAW printing, tray and simplex detection, and all four cached CMYK supply levels. After supply refresh, the full response was 4284 bytes; requesting two attributes returned 136 bytes (96.8% smaller). [IPP profile verification](IPP_PROFILE_TEST.md).
 
 SNMP discovery: PJL capabilities are queried 5 seconds after USB attach; cached memory, trays, languages, page count and available supplies are exposed to Windows. Disable automatic queries in Printer capabilities. Unknown values are not fabricated. Windows auto discovery validated by WARMW00D on CP2025. [PJL/SNMP](CAPABILITIES_TEST.md).
 
-Earlier hardware tests by WARMW00D validated ordinary printing and 600 dpi color IPP/URF output in all three languages. Optional PCL XL and PostScript JPEG modes were also visually checked on the same document.
+Physical validation of 1.3.31 (WARMW00D):
+
+| Printer / mode | Language | USB transfer job time | Bytes |
+|---|---|---:|---:|
+| CP2025 RGB 600 dpi | PCL XL | 25.643 s | 5313142 |
+| CP2025 RGB 600 dpi | PCL 5 | 24.480 s | 3223643 |
+| CP2025 RGB 600 dpi | PostScript | 30.143 s | 2574889 |
+| P2015d mono 1200 dpi | PCL XL | 29.890 s | 695166 |
+| P2015d mono 1200 dpi | PostScript | 30.986 s | 530468 |
+
+PCL 5 at 1200 dpi is correctly rejected. CP2025: Microsoft IPP, RAW and LPR also tested. P2015d duplex capability detected; physical two-sided printing is not yet verified. Job time ends at USB delivery, not paper output.
 
 - Auto: **PCL XL → PCL 5 → PostScript**, based on the USB Device ID.
 - Lossless compression: adaptive PCL XL Raw/RLE/DeltaRow, continuous RGB PCL 5, PostScript Flate/RLE with white-area cropping.
-- Optional JPEG compression for color photos in PCL XL / PS (off by default). See [JPEG_TEST.md](JPEG_TEST.md).
+- Bounded PSRAM queues overlap raster conversion with TCP/USB; automatic single-core fallback. Native RAW/LPR data remains unchanged.
 - Common USB stream policy for IPP, RAW and LPR; bounded Bulk IN reads on stalls. See [IPP_USB_TEST.md](IPP_USB_TEST.md).
 - IPP exposes cached supplies and status. BTHome v2 BLE and periodic USB refresh are separately enabled in Smart Home. See [SMART_HOME_TEST.md](SMART_HOME_TEST.md).
 - HP EWS: SSP (HPLIP LF) first, Device Status fallback, ZLP backoff and per-field cache. See [EWS_TEST.md](EWS_TEST.md).
 - Verbose logging is opt-in via `PRINTSERVER_DEBUG=1` (off by default).
 
 [Changelog](CHANGELOG.md). User-validated source release; no prebuilt binary. Canon hardware and Apple-device printing remain unverified.
+
+Host tests: pipeline and 1200 dpi exact-pixel checks pass. Legacy tests/run.sh still fails a fixed compression-mode assertion on an all-white 300 dpi raster; the user-tested firmware is unchanged.
 
 [Русская версия](README_ru.md)
 
@@ -50,7 +64,7 @@ The ESP32 exposes a driverless IPP print endpoint with Bonjour (mDNS) discovery 
 3. Enable **AirPrint (URF / Bonjour)**. Set **Output language → Auto** or choose PCL 5, PCL XL, or PostScript supported by your printer. Set color and duplex according to the actual printer, then save.
 4. On iPhone/iPad, open a document or photo, choose **Share → Print → Printer**, then select the detected printer model. On macOS, use **System Settings → Printers & Scanners → Add Printer** and select AirPrint if offered. No printer-specific driver is required for the AirPrint path.
 
-The endpoint is `ipp://BOARD_IP:631/ipp/print`. Input formats are `image/urf` (when enabled) and `image/pwg-raster`. The client renders the document; the ESP32 streams PCL 5, PCL XL (PCL 6) or PostScript (Level 2+) to the USB printer. A4 300/600 dpi, monochrome and RGB color are available subject to the selected printer capabilities. No native PDF/JPEG interpreter, Apple certification, or universal compatibility is claimed.
+The endpoint is `ipp://BOARD_IP:631/ipp/print`. Input formats are `image/urf` (when enabled) and `image/pwg-raster`. The client renders the document; the ESP32 streams PCL 5, PCL XL (PCL 6) or PostScript (Level 2+) to the USB printer. A4 600/1200 dpi, monochrome and RGB color are available subject to the selected printer capabilities. No native PDF/JPEG interpreter, Apple certification, or universal compatibility is claimed.
 
 **Verification without an iPhone:** from the sketch directory, substitute the board IP:
 
@@ -70,7 +84,7 @@ converts scanlines into PCL 5, PCL XL or PostScript according to the USB command
 `_ipp._tcp` via mDNS. Printing via Android Default Print Service and HP Print Service Plugin
 has been verified; no Mopria or IPP Everywhere certification is claimed.
 
-Current scope: **A4 portrait, 300/600 dpi (filtered by PJL; default from compatible resolution), monochrome or RGB, simplex or supported duplex, one copy, one active job**,
+Current scope: **A4 portrait, 600 dpi by default / 1200 dpi when supported by PJL, PSRAM and encoder, monochrome or RGB, simplex or supported duplex, one copy, one active job**,
 including multi-page documents. Supported PWG types are `black_1`,
 `sgray_1`, `sgray_8` and `srgb_8` (color profile), with ordered dithering for gray and 6.35 mm margins.
 
@@ -117,11 +131,15 @@ The portal password does not protect port 631.
 
 Open /supplies or the Supplies link on the dashboard. Manual refresh reads USB only when no print job is active. HP EWS XML uses a separate vendor-specific interface FF/01/01; Canon IVEC reads the printer bulk IN without sending a command (protocol approach from [ngxson/esp32-usb-to-airprint](https://github.com/ngxson/esp32-usb-to-airprint), MIT). Background supply polling is off by default and can be enabled in Smart Home. Unknown values remain unknown. This is diagnostic support only: Canon BJL raster printing is not implemented. See [SUPPLIES_TEST.md](SUPPLIES_TEST.md).
 
-Menu previews reconstructed from the firmware UI (example data, not live device screenshots):
+Menu previews reconstructed from firmware HTML with CP2025 and P2015d example data (not live device screenshots):
 
 ![AirPrint / IPP](Portal-airprint-EN-preview.png)
 
 ![Supplies](Portal-supplies-EN-preview.png)
+
+![Printer capabilities](Portal-capabilities-EN-preview.png)
+
+![Smart Home](Portal-smart-home-EN-preview.png)
 
 ## Smart Home: IPP and BTHome v2
 
@@ -188,7 +206,7 @@ Read the current printer identity without reflashing: `python tools/printer_lang
 
 On the AirPrint / IPP settings page select Auto, PCL 5, PCL XL or PostScript independently of printer manufacturer. The selected language is shown on that page, in `/api/status` (`ippOutputLanguage`, `ippLanguageSetting`) and in the job log. Choose color/duplex manually when autodetection is incomplete. Auto does not perform test printing; unsupported/unknown languages stop IPP jobs without sending printer data.
 
-PCL 5 uses adaptive Mode 0/2/3, continuous full-width RGB and cropped monochrome bands. PCL XL class 2.1 selects Raw/RLE/DeltaRow, crops white margins and skips white rows (class 1.1 fallback). PostScript selects RLE or Flate with ASCII85 (Flate requires Level 3; Level 2 compatibility is available via build flags). All stream with bounded memory. Lossy JPEG for color PCL XL / PS bands is optional and disabled by default. RAW 9100 / LPR 515 forward native driver data unchanged. PCL XL jobs must use a consistent resolution. See [JPEG_TEST.md](JPEG_TEST.md) for details and results.
+PCL 5 uses adaptive Mode 0/2/3, continuous full-width RGB and cropped monochrome bands. PCL XL class 2.1 selects Raw/RLE/DeltaRow, crops white margins and skips white rows (class 1.1 fallback). PostScript selects RLE or Flate with ASCII85 (Flate requires Level 3; Level 2 compatibility is available via build flags). All stream with bounded memory. Since 1.3.29, IPP encoders are lossless only. RAW 9100 / LPR 515 forward native driver data unchanged. PCL XL jobs must use a consistent resolution. See [IPP_DUAL_CORE_TEST.md](IPP_DUAL_CORE_TEST.md) for details and results.
 
 To test a new encoder, select its language in the portal and run `python tools/airprint_pdf.py BOARD_IP test.pdf --dpi 600`; add `--color` for RGB. Repeat for each language. The native RAW test `tools/printer_language_smoke.py` verifies printer language support but does not exercise IPP encoders. Host tests: `bash tests/run.sh` and `bash tests/run_raster_languages.sh` (Ghostscript optional for PS interpreter check).
 
@@ -354,7 +372,7 @@ Board settings used during development:
    version note.
 2. Flash the sketch.
 3. On first boot the board starts an access point called
-   `PrintServer-Setup` (password `12345678`). **You can print right away
+   `PrintServer-Setup` (password configured by `AP_PASSWORD` in the sketch). **You can print right away
    through this access point** — connect a computer to it and add a
    network printer pointing at `192.168.4.1` (Raw port 9100 or LPR port
    515), no home WiFi required. This also works any time the board can't

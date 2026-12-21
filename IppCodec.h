@@ -164,7 +164,7 @@ class RequestParser {
       else req_.color = value;
     }
     else if (name == "printer-resolution") {
-      if(tag != 0x32 || n != 9 || (be32(p)!=300 && be32(p)!=600) || be32(p+4)!=be32(p) || p[8]!=3) unsupported();
+      if(tag != 0x32 || n != 9 || (be32(p)!=600 && be32(p)!=1200) || be32(p+4)!=be32(p) || p[8]!=3) unsupported();
       else req_.resolution=be32(p);
     }
     else if (name == "media-source" && value!="auto") unsupported();

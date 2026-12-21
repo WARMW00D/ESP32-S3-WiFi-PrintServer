@@ -11,8 +11,8 @@ import struct
 import time
 from ipp_smoke import attribute, request, show
 
-def urf(dpi=300, color=True):
-    width, height = (2480,3508) if dpi == 300 else (4960,7016)
+def urf(dpi=600, color=True):
+    width, height = (9921,14032) if dpi == 1200 else (4960,7016)
     channels = 3 if color else 1
     yield b"UNIRAST\0" + struct.pack(">I", 1)
     h = bytearray(32)
@@ -60,7 +60,7 @@ def main():
     p.add_argument("--discover",action="store_true")
     p.add_argument("--print",action="store_true",help="sends one physical page")
     p.add_argument("--color",action="store_true")
-    p.add_argument("--dpi",type=int,choices=[300,600],default=300)
+    p.add_argument("--dpi",type=int,choices=[600,1200],default=600)
     p.add_argument("--chunked",action="store_true")
     a=p.parse_args()
     if a.discover: discover(); return

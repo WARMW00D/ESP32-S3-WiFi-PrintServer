@@ -69,6 +69,6 @@ def main():
     _,unknown=query(a.host,["unknown-test-attribute"],102);assert not unknown
     for name in ("printer-name","printer-resolution-supported","printer-resolution-default","urf-supported","sides-supported","media-supported","printer-input-tray","printer-output-tray","printer-supply-description","printer-supply"):
         print(f"{name}: {full.get(name,'unavailable')}")
-    assert all(v[0] in (300,600) for v in full.get("printer-resolution-supported",[]))
+    assert all(v[0] in (600,1200) for v in full.get("printer-resolution-supported",[]))
     print("PASS: IPP filtering and profile")
 if __name__=="__main__":main()

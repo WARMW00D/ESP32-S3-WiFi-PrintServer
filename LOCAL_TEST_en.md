@@ -1,6 +1,6 @@
-# Local print-server testing — 1.3.8
+# Local print-server testing — 1.3.31
 
-This is a source release, with no bundled firmware binaries. All three shared IPP encoders were physically tested on C6 0.2.7 with matching 600 dpi color pages. S3 1.3.8 target rebuild and regression testing of the new encoders remain pending; earlier S3 IPP and RAW printing were tested.
+Source release, no bundled firmware binaries. WARMW00D tested CP2025 at 600 dpi in all three languages, Microsoft IPP, RAW/LPR and P2015d at 1200 dpi (PCL XL/PostScript).
 
 1. Open the sketch with its adjacent headers in Arduino IDE; follow the board/core/library settings in [README](README.md).
 2. Connect the USB printer and join the same network. Check the detected IEEE 1284 command set on the dashboard.

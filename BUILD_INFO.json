@@ -1,5 +1,5 @@
 {
-  "base_commit": "fc9d33b002438b45a3cab3a4fd01a23a130af00c",
+  "base_commit": "a59b858d9270cb7b37149fb6723aba4b1403e379",
   "arduino_core": "3.3.12",
   "fqbn": "esp32:esp32:esp32s3:CDCOnBoot=default,USBMode=default,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi",
   "libraries": {
@@ -24,14 +24,15 @@
       "commit": "3b8364267c3ee6e16bad91bc2101aefbd5b5915f"
     }
   },
-  "scope": "IPP attribute filtering, cache, PJL profile, live supplies/status",
+  "scope": "S3-only revert PCL5 and PCL XL DeltaRow to 1.3.29 scalar scan; retain accelerated Flate, 8 KiB IPP/USB blocks and 32/64 KiB PSRAM queues",
   "hardware_tested": true,
-  "version": "1.3.27",
+  "version": "1.3.31",
   "build_verified": false,
-  "verification": "New native IPP wire/profile and full mock HTTP server tests pass; existing capability, priority, smart telemetry, route and USB policy tests pass. Legacy test_mobile_print.cpp fails the same old Mode2-only assertion on 1.3.26 and 1.3.27. User built and physically tested S3 on CP2025; full Arduino build not independently reproduced. P2015d physical IPP verification pending. Legacy check_xl.py header assertion also fails identically on baseline. All generated PCL XL/PS mono/RGB 300/600 dpi two-page files are byte-identical to baseline with default raster mask.",
-  "maintenance": "stable-source-release",
-  "host_tests_passed": true,
+  "verification": "Current rerun: pipeline_roundtrip.py and high_resolution_roundtrip.py pass; legacy tests/run.sh fails at test_mobile_print.cpp:81, expecting a fixed Mode 2 command for an all-white 300 dpi raster. Firmware unchanged from user-tested archive; independent Arduino rebuild not performed.",
+  "maintenance": "source-release",
+  "host_tests_passed": false,
   "latest_firmware_build_verified": false,
-  "user_hardware_validation": "2026-12-20: WARMW00D built and tested S3 1.3.27 on CP2025; IPP filtering/profile, all four CMYK levels, RAW, color URF 600 dpi and USB re-enumeration confirmed.",
-  "firmware_binaries_included": false
+  "user_hardware_validation": "CP2025 RGB 600 dpi: XL 25.643 s, PCL5 24.480 s, PS 30.143 s; Microsoft IPP, RAW and LPR successful. P2015d mono 1200 dpi: XL 29.890 s, PS 30.986 s; PCL5 rejected as designed. Duplex detected, physical duplex not tested.",
+  "firmware_binaries_included": false,
+  "source_parent": "1.3.30 test archive"
 }

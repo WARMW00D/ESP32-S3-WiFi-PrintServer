@@ -10,7 +10,7 @@ int main(int argc,char** argv){
     if(!in||!out)return 2;
     mobileprint::PwgRaster r(emit);
     r.setLanguage(mobileprint::OutputLanguage::PclXL);
-    r.setFormat(!strcmp(argv[3],"urf"));r.setColor(atoi(argv[4])!=0);
+    r.setResolutionMask(7);r.setFormat(!strcmp(argv[3],"urf"));r.setColor(atoi(argv[4])!=0);
     for(int c;(c=fgetc(in))!=EOF;){
       while(r.pending())if(!r.drain())goto bad;
       if(!r.feed(uint8_t(c)))goto bad;

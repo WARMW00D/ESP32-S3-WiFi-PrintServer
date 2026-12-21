@@ -2,7 +2,7 @@
 """Render an actual PDF on the PC and print it as Apple Raster (URF) via IPP.
 
 Install: python -m pip install pymupdf
-Usage: python tools/airprint_pdf.py 192.168.4.1 document.pdf --color --dpi 300
+Usage: python tools/airprint_pdf.py 192.168.4.1 document.pdf --color --dpi 600
 This is a test client, not native PDF support in firmware.
 """
 import argparse
@@ -54,7 +54,7 @@ def write_pdf_urf(pdf, dest, dpi, color):
         import pymupdf as fitz
     except ImportError:
         raise SystemExit("Install PDF renderer: python -m pip install pymupdf")
-    w,h = (2480,3508) if dpi == 300 else (4960,7016)
+    w,h = (9921,14032) if dpi == 1200 else (4960,7016)
     bpp = 3 if color else 1
     margin = dpi//4
     with fitz.open(pdf) as doc:
@@ -182,7 +182,7 @@ def main():
     parser.add_argument("host",help="ESP32 IP, use - for offline conversion with --output")
     parser.add_argument("pdf",type=Path)
     parser.add_argument("--color",action="store_true")
-    parser.add_argument("--dpi",type=int,choices=(300,600),default=300)
+    parser.add_argument("--dpi",type=int,choices=(600,1200),default=600)
     parser.add_argument("--content-length",action="store_true",help="send fixed-length HTTP instead of chunked")
     parser.add_argument("--output",type=Path,help="save URF only, without printing")
     args = parser.parse_args()

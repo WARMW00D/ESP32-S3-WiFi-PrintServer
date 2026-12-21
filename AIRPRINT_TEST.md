@@ -18,7 +18,7 @@ Actual multipage PDF (rendered ON THE PC into URF; A4 portrait fit inside 6.35 m
 
 ```powershell
 python -m pip install pymupdf
-python tools/airprint_pdf.py 192.168.246.37 "D:\Documents\test.pdf" --color --dpi 300
+python tools/airprint_pdf.py 192.168.246.37 "D:\Documents\test.pdf" --color --dpi 1200
 python tools/airprint_pdf.py 192.168.246.37 "D:\Documents\test.pdf" --color --dpi 600
 ```
 
@@ -26,7 +26,7 @@ Omit --color for mono. Defaults to chunked HTTP; add --content-length for fixed 
 
 C6: Arduino ESP32 core 3.3.10/3.3.12 as applicable, ESP32C6 Dev Module, 4 MB flash, No OTA (2 MB APP). Check build size and free heap on dashboard, test RAW/LPR, Android PWG, mono/color URF at 300 and 600 dpi. S3: previous board options and USB host compatible Arduino core. No verified firmware binary for either new version.
 
-Scope: A4 portrait, 300/600 dpi, W8/SRGB24, one copy, one job, supported printer duplex only. Gzip and PDF/JPEG direct input not implemented; no Apple certification. Use trusted LAN.
+Current S3 scope: A4 portrait, 600/1200 dpi (1200 only when advertised; see IPP_1200_SPEED_TEST.md), W8/SRGB24, one copy, one job, supported printer duplex only. Gzip and PDF/JPEG direct input not implemented; no Apple certification. Use trusted LAN.
 
 ## Quiet USB status / Тихая проверка состояния
 

@@ -4,6 +4,27 @@
 #include <string.h>
 
 namespace mobileprint {
+// Compare complete words only inside the available range. memcpy also
+// supports unaligned RGB crop starts and unaligned LZ77 candidates.
+inline uint32_t rasterWord(const uint8_t* p) {
+  uint32_t v;memcpy(&v,p,sizeof(v));return v;
+}
+inline size_t rasterEqualPrefix(const uint8_t* src,const uint8_t* seed,size_t pos,size_t n) {
+  // Common case: long unchanged runs. Handle short/mismatching fragments
+  // byte-wise, preserving the exact first differing byte.
+  if(pos==n)return pos;
+  if(seed){
+    if(src[pos]!=seed[pos])return pos;
+    while(n-pos>=4 && rasterWord(src+pos)==rasterWord(seed+pos))pos+=4;
+    while(pos<n && src[pos]==seed[pos])++pos;
+  }else{
+    if(src[pos])return pos;
+    while(n-pos>=4 && rasterWord(src+pos)==0)pos+=4;
+    while(pos<n && src[pos]==0)++pos;
+  }
+  return pos;
+}
+
 // XL protocol 2.1: little-endian 16-bit count per row, no alignment
 // padding in DeltaRow. A null seed denotes the zero initial image row.
 // Count-only mode (out==nullptr) allows choosing a band without extra buffers.
@@ -39,8 +60,14 @@ struct XlSpan { size_t left,right; bool empty()const{return left==right;} };
 // packed byte. All-white padding bits in the mono row are already set to 1.
 inline XlSpan xlNonWhite(const uint8_t* p,size_t n,size_t pixelBytes){
   size_t a=0,b=n;
-  while(a<b){bool white=true;for(size_t i=0;i<pixelBytes;++i)white&=p[a+i]==255;if(!white)break;a+=pixelBytes;}
-  while(b>a){bool white=true;for(size_t i=0;i<pixelBytes;++i)white&=p[b-pixelBytes+i]==255;if(!white)break;b-=pixelBytes;}
+  // Skip uniform space four bytes at a time; memcpy avoids unaligned
+  // access and the result is independent of host endianness.
+  while(b-a>=4){uint32_t w;memcpy(&w,p+a,4);if(w!=0xffffffffu)break;a+=4;}
+  while(a<b&&p[a]==255)++a;
+  if(a==b)return {n,n};
+  while(b-a>=4){uint32_t w;memcpy(&w,p+b-4,4);if(w!=0xffffffffu)break;b-=4;}
+  while(b>a&&p[b-1]==255)--b;
+  a-=a%pixelBytes;b=(b+pixelBytes-1)/pixelBytes*pixelBytes;
   return {a,b};
 }
 }
