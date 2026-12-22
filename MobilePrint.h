@@ -1,4 +1,5 @@
 #pragma once
+#include "CompactNumbers.h"
 // IPP/AirPrint endpoint. No Apple/Mopria certification.
 #include <WiFi.h>
 #include <ESPmDNS.h>
@@ -171,7 +172,7 @@ class Server {
     if (message) r.text(0x41, "status-message", message);
     respond(s, r);
   }
-  void startPipeline(){pipelined_=pipeline_.start(profile_.supports(1200));Serial.printf("[IPP] Raster pipeline=%u\n",unsigned(pipelined_));}
+  void startPipeline(){pipelined_=pipeline_.start(profile_.supports(1200));Serial.printf("[IPP] Raster pipeline=%u, stream accel=%u\n",unsigned(pipelined_),unsigned(MOBILE_PRINT_STREAM_ACCEL));}
   void abortRaster(){
     if(pipelined_){pipeline_.stop();raster_.reset();} // discard unsent suffix; never replay/trailer after dropped bytes
     else raster_.abort();
@@ -186,7 +187,7 @@ class Server {
   void appendJob(Response &r, const Job &j) {
     size_t groupStart=r.bytes.size();r.group(2);
     size_t start=r.bytes.size();r.integer("job-id", j.id);
-    r.text(0x45, "job-uri", uri() + "/jobs/" + std::to_string(j.id));
+    r.text(0x45, "job-uri", uri() + "/jobs/" + compactnum::decimal(j.id));
     r.text(0x45, "job-printer-uri", uri());
     r.text(0x42, "job-name", j.name); r.text(0x42, "job-originating-user-name", j.user);
     r.integer("job-state", j.state, 0x23); r.text(0x44, "job-state-reasons", j.reason);
@@ -330,7 +331,7 @@ class Server {
         const char* color=m.name=="Black"?"black":m.name=="Cyan"?"cyan":m.name=="Magenta"?"magenta":m.name=="Yellow"?"yellow":m.name=="Color"?"multi-color":nullptr;
         if(!color)continue;
         int level=m.level>=0&&m.level<=100?m.level:-2;
-        r.text(0x30,first?"printer-supply":"","type=unknown;maxcapacity=100;level="+std::to_string(level)+";colorantname="+color+";unit=percent;");
+        r.text(0x30,first?"printer-supply":"","type=unknown;maxcapacity=100;level="+compactnum::signedDecimal(level)+";colorantname="+color+";unit=percent;");
         first=false;
       }
       first=true;
@@ -599,6 +600,19 @@ class Server {
         }
       }else{
         while(n<RasterInputBlock){
+#if MOBILE_PRINT_STREAM_ACCEL
+          // The framing parser remains the sole owner of chunk boundaries.
+          // Copy only already-buffered payload bytes, never CRLF/trailers.
+          if(s.chunkLeft && rxPos_<rxLen_){
+            size_t take=rxLen_-rxPos_;
+            if(take>s.chunkLeft)take=s.chunkLeft;
+            if(take>RasterInputBlock-n)take=RasterInputBlock-n;
+            memcpy(dst+n,docRx_+rxPos_,take);
+            rxPos_+=take;n+=take;s.chunkLeft-=uint32_t(take);
+            if(!s.chunkLeft)s.chunkCR=true;
+            continue;
+          }
+#endif
           int b=bodyByte(s);
           if(b<0){frame=b;break;}
           dst[n++]=uint8_t(b);

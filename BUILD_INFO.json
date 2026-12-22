@@ -1,5 +1,5 @@
 {
-  "base_commit": "a59b858d9270cb7b37149fb6723aba4b1403e379",
+  "base_commit": "5a2b43ab08a5879112929c8265bde9016b7bc537",
   "arduino_core": "3.3.12",
   "fqbn": "esp32:esp32:esp32s3:CDCOnBoot=default,USBMode=default,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi",
   "libraries": {
@@ -24,15 +24,15 @@
       "commit": "3b8364267c3ee6e16bad91bc2101aefbd5b5915f"
     }
   },
-  "scope": "S3-only revert PCL5 and PCL XL DeltaRow to 1.3.29 scalar scan; retain accelerated Flate, 8 KiB IPP/USB blocks and 32/64 KiB PSRAM queues",
+  "scope": "S3-only compact PJL, integer formatting, PackBits and dashboard assets; shared portal style; no feature removal",
   "hardware_tested": true,
-  "version": "1.3.31",
+  "version": "1.3.33",
   "build_verified": false,
-  "verification": "Current rerun: pipeline_roundtrip.py and high_resolution_roundtrip.py pass; legacy tests/run.sh fails at test_mobile_print.cpp:81, expecting a fixed Mode 2 command for an all-white 300 dpi raster. Firmware unchanged from user-tested archive; independent Arduino rebuild not performed.",
+  "verification": "Targeted host tests passed: 16 byte-exact raster A/B cases, 2000 mono/PackBits cases, compact PJL/decimal, packed dashboard exact UTF-8 bytes and bounds, IPP profile, PJL/SNMP, EWS, USB stream policy, dual pipeline 600/1200. Earlier legacy tests/run.sh failure not addressed. User target build and 600 dpi IPP USB delivery verified as recorded in user_hardware_validation; independent Arduino build and rendered portal verification not performed.",
   "maintenance": "source-release",
-  "host_tests_passed": false,
+  "host_tests_passed": true,
   "latest_firmware_build_verified": false,
-  "user_hardware_validation": "CP2025 RGB 600 dpi: XL 25.643 s, PCL5 24.480 s, PS 30.143 s; Microsoft IPP, RAW and LPR successful. P2015d mono 1200 dpi: XL 29.890 s, PS 30.986 s; PCL5 rejected as designed. Duplex detected, physical duplex not tested.",
+  "user_hardware_validation": "2026-12-22: user Arduino build ESP32-S3 8 MB PSRAM; flash 1659743/3145728 B, globals 139576/327680 B; prior 1901231 and 144152 B. CP2025 RGB 600 dpi: XL 26.015 s/5313142 B, PCL5 24.790 s/3223643 B, PS 30.387 s/2574889 B. All 1358 submits completed without errors; PJL queries complete. Source release approved; separate RAW/LPR, 1200 dpi, SNMP/BLE logs and physical page completion not supplied for 1.3.33.",
   "firmware_binaries_included": false,
-  "source_parent": "1.3.30 test archive"
+  "source_parent": "1.3.32 StreamAccel test sources"
 }

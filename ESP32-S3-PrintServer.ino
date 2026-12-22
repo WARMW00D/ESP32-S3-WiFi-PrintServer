@@ -69,6 +69,9 @@
   ----------------------------------------------------------------
 */
 
+#include "PortalPacked.h"
+#include <esp_heap_caps.h>
+#include <stdlib.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <ESPmDNS.h>
@@ -793,9 +796,9 @@ String buildWifiSetupHtml() {
           "margin-top:6px;background:#0f172a;border:1px solid #475569;border-radius:8px;color:#e2e8f0}"
           "input:focus{outline:none;border-color:#3b82f6}"
           ".hint{font-size:.78rem;color:#64748b;margin-top:6px}"
-          "button{margin-top:20px;width:100%;padding:12px;font-size:1rem;font-weight:600;"
-          "background:#3b82f6;color:#fff;border:none;border-radius:8px;cursor:pointer}"
-          "button:hover{background:#2563eb}"
+          "button{margin-top:20px;width:100%;padding:10px 14px;font:600 .9rem system-ui;"
+          "background:#1d4ed8;color:#fff;border:1px solid #60a5fa;border-radius:8px;cursor:pointer}"
+          "button:not(.btn-lang):hover,button:not(.btn-lang):focus-visible{background:#1e40af;outline:2px solid #93c5fd;outline-offset:2px}"
           "button:disabled{opacity:.6;cursor:default}"
           ".btn-lang{background:#991b1b;color:#fff;padding:8px 16px;border:none;border-radius:8px;"
           "font-size:.85rem;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0}"
@@ -1100,10 +1103,12 @@ void refreshMobilePrintProfile() {
       valid?&pjlCapabilities.details:nullptr,profileRevision);
 }
 
+static const char PORTAL_BUTTON_CSS[] PROGMEM = ".menu-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 12px}.menu-btn,.menu-btn:visited{display:inline-block;padding:10px 14px;border:1px solid #60a5fa;border-radius:8px;background:#1d4ed8;color:#fff;text-decoration:none;font:600 .9rem system-ui;cursor:pointer}.menu-btn:hover,.menu-btn:focus-visible{background:#1e40af;outline:2px solid #93c5fd;outline-offset:2px}";
+
 void handleAirPrintSettings() {
   if (!requirePortalAuth()) return;
   String page = "<!doctype html><html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>AirPrint / IPP</title>"
-    "<style>body{background:#121820;color:#dfe8ef;font:16px system-ui;max-width:560px;margin:32px auto;padding:16px}a{color:#8ed0ff}label{display:block;margin:20px 0}select,button{padding:10px;font:inherit}.menu-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 12px}.menu-btn,.menu-btn:visited{display:inline-block;padding:10px 14px;border:1px solid #60a5fa;border-radius:8px;background:#1d4ed8;color:#fff;text-decoration:none;font:600 .9rem system-ui;cursor:pointer}.menu-btn:hover,.menu-btn:focus-visible{background:#1e40af;outline:2px solid #93c5fd;outline-offset:2px}</style>"
+    "<style>body{background:#121820;color:#dfe8ef;font:16px system-ui;max-width:560px;margin:32px auto;padding:16px}a{color:#8ed0ff}label{display:block;margin:20px 0}select,button{padding:10px;font:inherit}"; page+=PORTAL_BUTTON_CSS; page+="</style>"
     "<a class='menu-btn' href='/'><span data-ru='← Панель'>← Dashboard</span></a><h1>AirPrint / IPP</h1><form action='/airprint' method='POST'><label><input type='checkbox' name='air' value='1' ";
   if (airprintEnabled) page += "checked";
   page += "> AirPrint (URF / Bonjour)</label><label><span data-ru='Цветность'>Color mode</span><br><select name='profile'>";
@@ -1255,7 +1260,17 @@ void handleApiStatus() {
 // checkPrinterStatusPeriodic) при этом никак не меняются — здесь
 // только визуальное отображение уже собранных данных.
 String buildDashboardHtml() {
-  String html = DASHBOARD_HTML;
+  // PSRAM staging if available; free the temporary buffer before substitutions.
+  char* page=static_cast<char*>(heap_caps_malloc(DASHBOARD_SIZE+1,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+  if(!page)page=static_cast<char*>(malloc(DASHBOARD_SIZE+1));
+  if(!page)return String();
+  if(!portalpacked::unpack(DASHBOARD_PACKED,sizeof(DASHBOARD_PACKED),reinterpret_cast<uint8_t*>(page),DASHBOARD_SIZE)){
+    free(page);return String();
+  }
+  page[DASHBOARD_SIZE]=0;
+  String html(page);
+  free(page);
+  if(html.length()!=DASHBOARD_SIZE)return String();
 
   html.replace("__LANG__", uiLanguage);
   html.replace("__HTMLLANG__", uiLanguage);
@@ -1272,7 +1287,9 @@ String buildDashboardHtml() {
 void handleConfigRoot() {
   if (!requirePortalAuth()) return;
   if (WiFi.status() == WL_CONNECTED) {
-    configServer.send(200, "text/html; charset=utf-8", buildDashboardHtml());
+    String html=buildDashboardHtml();
+    if(!html.length()){configServer.send(503,"text/plain","Not enough memory or invalid portal asset");return;}
+    configServer.send(200, "text/html; charset=utf-8", html);
     return;
   }
   configServer.send(200, "text/html; charset=utf-8", buildWifiSetupHtml());
@@ -2286,11 +2303,11 @@ void smartTick(bool allowUsb){
 }
 void handleSmartHome(){
   if(!requirePortalAuth())return;
-  String page=R"SMART(<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title data-title-ru="Умный дом">Smart Home</title><style>body{font:16px system-ui;max-width:780px;margin:24px auto;padding:16px;background:#0f172a;color:#e2e8f0}a,button{display:inline-block;background:#1d4ed8;color:white;border:1px solid #60a5fa;border-radius:8px;padding:10px 14px;text-decoration:none;font:inherit;cursor:pointer}label{display:block;margin:16px 0}input{font:inherit}</style><nav><a href="/"><span data-ru="Панель">Dashboard</span></a> <a href="/supplies"><span data-ru="Расходные материалы">Supplies</span></a></nav><h2><span data-ru="Умный дом">Smart Home</span></h2><form method="post" action="/smart-home"><label><input type="checkbox" name="ipp" value="1" )SMART";
+  String page=R"SMART(<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title data-title-ru="Умный дом">Smart Home</title><style>body{font:16px system-ui;max-width:780px;margin:24px auto;padding:16px;background:#0f172a;color:#e2e8f0})SMART"; page+=PORTAL_BUTTON_CSS; page+=R"SMART(label{display:block;margin:16px 0}input{font:inherit}</style><nav class="menu-actions"><a class="menu-btn" href="/"><span data-ru="Панель">Dashboard</span></a> <a class="menu-btn" href="/supplies"><span data-ru="Расходные материалы">Supplies</span></a></nav><h2><span data-ru="Умный дом">Smart Home</span></h2><form method="post" action="/smart-home"><label><input type="checkbox" name="ipp" value="1" )SMART";
   if(smartIpp)page+="checked";
   page+="><span data-ru='Расходники через IPP'>IPP supplies</span></label><label><input type='checkbox' name='ble' value='1' ";
   if(smartBle)page+="checked";
-  page+="><span data-ru='BTHome BLE (открытая рассылка)'>BTHome BLE (unencrypted broadcast)</span></label><label><span data-ru='Обновление BLE, сек (5–60)'>BLE refresh, seconds (5–60)</span> <input type='number' name='seconds' min='5' max='60' value='"+String(smartSeconds)+"'></label><label><span data-ru='Автоопрос USB, мин (0 — выкл.; 15–120)'>USB auto refresh, min (0 = off; 15–120)</span> <input type='number' name='minutes' min='0' max='120' value='"+String(smartMinutes)+"'></label><p><span data-ru='Автоопрос может разбудить принтер. IPP и BLE читают только кеш.'>Auto refresh may wake the printer. IPP and BLE only read cached values.</span></p><button><span data-ru='Сохранить'>Save</span></button></form>";
+  page+="><span data-ru='BTHome BLE (открытая рассылка)'>BTHome BLE (unencrypted broadcast)</span></label><label><span data-ru='Обновление BLE, сек (5–60)'>BLE refresh, seconds (5–60)</span> <input type='number' name='seconds' min='5' max='60' value='"+String(smartSeconds)+"'></label><label><span data-ru='Автоопрос USB, мин (0 — выкл.; 15–120)'>USB auto refresh, min (0 = off; 15–120)</span> <input type='number' name='minutes' min='0' max='120' value='"+String(smartMinutes)+"'></label><p><span data-ru='Автоопрос может разбудить принтер. IPP и BLE читают только кеш.'>Auto refresh may wake the printer. IPP and BLE only read cached values.</span></p><button class='menu-btn'><span data-ru='Сохранить'>Save</span></button></form>";
   portalFinishLocale(page,uiLanguage.c_str());
   configServer.send(200,"text/html; charset=utf-8",page);
 }
@@ -2308,7 +2325,7 @@ void handleSmartSave(){
 }
 void handleSupplyStatus(){
   if(!requirePortalAuth())return;
-  String page="<!doctype html><html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title data-title-ru='Расходные материалы'>Supplies</title><style>body{font:16px system-ui;max-width:780px;margin:24px auto;padding:12px;background:#0f172a;color:#e2e8f0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#1e293b;padding:12px;border-radius:8px}progress{appearance:none;-webkit-appearance:none;width:160px;max-width:42vw;height:13px;border:1px solid #94a3b8;border-radius:4px;overflow:hidden;vertical-align:middle;background:#334155;--ink:#64748b}progress::-webkit-progress-bar{background:#334155}progress::-webkit-progress-value{background:var(--ink)}progress::-moz-progress-bar{background:var(--ink)}progress.k{--ink:#030712;border-color:#94a3b8;background:#94a3b8}progress.k::-webkit-progress-bar{background:#94a3b8}progress.c{--ink:#22d3ee}progress.m{--ink:#e879f9}progress.y{--ink:#facc15}progress.color{--ink:linear-gradient(90deg,#22d3ee,#e879f9,#facc15)}.menu-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 12px}.menu-btn,.menu-btn:visited{display:inline-block;padding:10px 14px;border:1px solid #60a5fa;border-radius:8px;background:#1d4ed8;color:#fff;text-decoration:none;font:600 .9rem system-ui;cursor:pointer}.menu-btn:hover,.menu-btn:focus-visible{background:#1e40af;outline:2px solid #93c5fd;outline-offset:2px}</style><nav class='menu-actions'><a class='menu-btn' href='/'><span data-ru='Панель'>Dashboard</span></a><a class='menu-btn' href='/airprint'>AirPrint / IPP</a></nav><h2><span data-ru='Расходные материалы'>Supplies</span></h2><form action='/supplies-refresh' method='POST'><button class='menu-btn'><span data-ru='Обновить'>Refresh</span></button></form><p><span data-ru='По умолчанию ручной опрос USB; автоопрос настраивается в «Умный дом». Может разбудить принтер.'>Manual USB read by default; auto refresh in Smart Home. May wake printer.</span></p>";
+  String page="<!doctype html><html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title data-title-ru='Расходные материалы'>Supplies</title><style>body{font:16px system-ui;max-width:780px;margin:24px auto;padding:12px;background:#0f172a;color:#e2e8f0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#1e293b;padding:12px;border-radius:8px}progress{appearance:none;-webkit-appearance:none;width:160px;max-width:42vw;height:13px;border:1px solid #94a3b8;border-radius:4px;overflow:hidden;vertical-align:middle;background:#334155;--ink:#64748b}progress::-webkit-progress-bar{background:#334155}progress::-webkit-progress-value{background:var(--ink)}progress::-moz-progress-bar{background:var(--ink)}progress.k{--ink:#030712;border-color:#94a3b8;background:#94a3b8}progress.k::-webkit-progress-bar{background:#94a3b8}progress.c{--ink:#22d3ee}progress.m{--ink:#e879f9}progress.y{--ink:#facc15}progress.color{--ink:linear-gradient(90deg,#22d3ee,#e879f9,#facc15)}"; page+=PORTAL_BUTTON_CSS; page+="</style><nav class='menu-actions'><a class='menu-btn' href='/'><span data-ru='Панель'>Dashboard</span></a><a class='menu-btn' href='/airprint'>AirPrint / IPP</a></nav><h2><span data-ru='Расходные материалы'>Supplies</span></h2><form action='/supplies-refresh' method='POST'><button class='menu-btn'><span data-ru='Обновить'>Refresh</span></button></form><p><span data-ru='По умолчанию ручной опрос USB; автоопрос настраивается в «Умный дом». Может разбудить принтер.'>Manual USB read by default; auto refresh in Smart Home. May wake printer.</span></p>";
   page+="<p>"+portalStatusLabel(supplyCacheValid()?supplyResult:String("Not queried"))+"</p>";
   if(supplyCacheValid()){
     for(const auto& l:supplySnapshot.levels){
@@ -2474,10 +2491,10 @@ void handleCapabilityRaw(){
 void handleCapabilities(){
   if(!requirePortalAuth())return;
   if(pjlCapabilities.generation!=supplyGeneration)pjlCapabilities.reset(supplyGeneration);
-  String page=R"CAP(<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title data-title-ru="Возможности принтера">Printer capabilities</title><style>body{font:16px system-ui;max-width:780px;margin:24px auto;padding:12px;background:#0f172a;color:#e2e8f0}a,button{display:inline-block;background:#1d4ed8;color:#fff;border:1px solid #60a5fa;border-radius:8px;padding:10px 14px;text-decoration:none;font:inherit;cursor:pointer}form{display:inline-block;margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#1e293b;padding:12px;border-radius:8px}td{padding:5px}</style><nav><a href="/"><span data-ru="Панель">Dashboard</span></a> <a href="/airprint">AirPrint / IPP</a> <a href="/supplies"><span data-ru="Расходные материалы">Supplies</span></a></nav><h2><span data-ru="Возможности принтера">Printer capabilities</span></h2><p><span data-ru="Опрос PJL может разбудить принтер. Для ручного опроса дождитесь окончания физической печати.">PJL queries may wake the printer. For manual queries wait for physical printing to finish.</span></p>)CAP";
+  String page=R"CAP(<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title data-title-ru="Возможности принтера">Printer capabilities</title><style>body{font:16px system-ui;max-width:780px;margin:24px auto;padding:12px;background:#0f172a;color:#e2e8f0})CAP"; page+=PORTAL_BUTTON_CSS; page+=R"CAP(form{display:inline-block;margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#1e293b;padding:12px;border-radius:8px}td{padding:5px}</style><nav class="menu-actions"><a class="menu-btn" href="/"><span data-ru="Панель">Dashboard</span></a> <a class="menu-btn" href="/airprint">AirPrint / IPP</a> <a class="menu-btn" href="/supplies"><span data-ru="Расходные материалы">Supplies</span></a></nav><h2><span data-ru="Возможности принтера">Printer capabilities</span></h2><p><span data-ru="Опрос PJL может разбудить принтер. Для ручного опроса дождитесь окончания физической печати.">PJL queries may wake the printer. For manual queries wait for physical printing to finish.</span></p>)CAP";
   page+="<form action='/capabilities/settings' method='POST'><label><input type='checkbox' name='auto' ";
   if(capabilityAuto)page+="checked";
-  page+="><span data-ru='Автоопрос при подключении и по SNMP'>Automatic attach and SNMP refresh</span></label> <button><span data-ru='Сохранить'>Save</span></button></form>";
+  page+="><span data-ru='Автоопрос при подключении и по SNMP'>Automatic attach and SNMP refresh</span></label> <button class='menu-btn'><span data-ru='Сохранить'>Save</span></button></form>";
   if(capabilityAutoBlocked)page+="<p><span data-ru='Автоопрос PJL остановлен после ошибки; доступен ручной опрос.'>PJL auto query stopped after a failure; manual queries remain available.</span></p>";
   page+="<p>"+supplyHtmlEscape(discoveredPrinterModel())+"</p><pre>"+supplyHtmlEscape(printerDeviceId)+"</pre>";
   page+="<p><span data-ru='Память по IEEE1284'>Memory from IEEE1284</span>: ";
@@ -2501,14 +2518,14 @@ void handleCapabilities(){
   page+=countKnown?String(count):String("<span data-ru='Неизвестно'>Unknown</span>");page+="</p><table>";
   for(unsigned i=0;i<7;++i){
     const char* cat=pjlcap::categories[i];
-    page+="<tr><td><form action='/capabilities/read' method='POST'><button name='category' value='"+String(cat)+"'>INFO "+String(cat)+"</button></form></td><td>";
+    page+="<tr><td><form action='/capabilities/read' method='POST'><button class='menu-btn' name='category' value='"+String(cat)+"'>INFO "+String(cat)+"</button></form></td><td>";
     const auto& r=pjlCapabilities.replies[i];
     if(r.state.empty())page+="<span data-ru='Не запрашивалось'>Not queried</span>";
     else {
       page+=(r.state=="complete"?portalLabel("Complete","Полный ответ"):r.state=="partial"?portalLabel("Partial","Неполный ответ"):r.state=="no reply"?portalLabel("No reply","Нет ответа"):r.state=="OUT failed"?portalLabel("OUT failed","Ошибка OUT"):portalLabel("IN timeout","Таймаут IN"));
       page+=" ("+String(r.raw.size())+" B) ";
-      page+="<a href='/capabilities?category="+String(cat)+"'><span data-ru='Ответ'>Reply</span></a> ";
-      page+="<a href='/api/capabilities?category="+String(cat)+"'>RAW</a>";
+      page+="<a class='menu-btn' href='/capabilities?category="+String(cat)+"'><span data-ru='Ответ'>Reply</span></a> ";
+      page+="<a class='menu-btn' href='/api/capabilities?category="+String(cat)+"'>RAW</a>";
     }
     page+="</td></tr>";
   }

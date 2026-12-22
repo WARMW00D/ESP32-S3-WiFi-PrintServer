@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.33 — stable source release (2026-12-22)
+
+- Port compact PJL tokenization and decimal formatting from C6. Share PackBits count/emit with optional A/B switch.
+- Pack dashboard HTML offline; preserve server-side locale substitutions and OLED controls. Reuse shared blue button style on IPP, supplies, capabilities, Smart Home and WiFi setup; destructive/reset and language controls remain red.
+- Keep all features, USB transport, S3 Flate and dual-core pipeline. User build: flash 1,901,231 → 1,659,743 B; globals 144,152 → 139,576 B. HP CP2025 RGB 600 dpi: XL 26.015 s / 5,313,142 B, PCL5 24.790 s / 3,223,643 B, PS 30.387 s / 2,574,889 B. Output sizes identical to 1.3.31; all 1,358 USB submissions completed without errors. Physical paper completion not tracked. No independent Arduino rebuild or new firmware binary.
+
+## 1.3.32 — S3 StreamAccel integration test
+
+- Copy literal raster spans and buffered chunked HTTP payload in bounded blocks; preserve framing.
+- Direct mono conversion by eight pixels; preserve DeviceK/sGray polarity, Bayer phases and padding.
+- Count-only PackBits for PostScript RLE cost; avoid redundant identical PCL5 seed copy.
+- A/B compile switch, unchanged DeltaRow/Flate syntax and USB/queue policy. Native matrix: exact printer streams; hardware verification of these changes included in 1.3.33.
+
 ## 1.3.31 — S3 source release (2026-12-21)
 
 - Restore the exact PCL5 and PCL XL DeltaRow routines from 1.3.29 after hardware timing showed a regression.

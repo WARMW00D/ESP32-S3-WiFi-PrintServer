@@ -1,5 +1,28 @@
 # ESP32-S3-PrintServer
 
+## Version 1.3.33 — stable source release (2026-12-22)
+
+Compact PJL parser, shared decimal formatting and PackBits, offline packed dashboard, consistent blue action buttons across portal pages. No features or USB behavior removed. Existing 1.3.32 streaming acceleration, 600/1200 dpi profile and dual-core pipeline preserved. [Test instructions](S3_SIZE_TEST.md). User build and USB delivery verified on ESP32-S3 (8 MB PSRAM) + HP CP2025. All three 600 dpi RGB IPP jobs completed successfully.
+
+| Metric | Before | 1.3.33 | Saved |
+|---|---:|---:|---:|
+| Flash (bytes) | 1,901,231 | 1,659,743 | 241,488 |
+| Global variables (bytes) | 144,152 | 139,576 | 4,576 |
+
+| Language | 1.3.31 USB delivery | 1.3.33 USB delivery | Output bytes (unchanged) |
+|---|---:|---:|---:|
+| PCL XL | 25.643 s | 26.015 s | 5,313,142 |
+| PCL 5 | 24.480 s | 24.790 s | 3,223,643 |
+| PostScript | 30.143 s | 30.387 s | 2,574,889 |
+
+User approved the source release. All seven PJL queries completed in 15–17 ms; all 1,358 USB submissions completed without errors. No new firmware binary or independent target build. The current hardware log confirms IPP RGB 600 dpi delivery, not paper output; separate 1200 dpi, RAW/LPR, SNMP and BLE results are not logged for 1.3.33. Earlier 1.3.31 results and portal previews are retained below.
+
+## Version 1.3.32 — StreamAccel integration test
+
+Uses measured principles from [ESP32-StreamAccel 0.2.1](https://github.com/WARMW00D/ESP32-StreamAccel): direct processing without staging, bulk literal copies, grouped mono conversion, count-only RLE cost and no redundant seed copy. Chunked HTTP payload is copied in bounded spans from existing read-ahead, with original framing checks. Printer formats, lossless encoders, DeltaRow scan, DMA/queues, RAW/LPR, portal and SNMP are preserved.
+
+Set `MOBILE_PRINT_STREAM_ACCEL=0` in PwgRaster.h before compiling for the reference path. See [STREAM_ACCEL_TEST.md](STREAM_ACCEL_TEST.md). Native tests passed; the integration is included in the hardware-tested 1.3.33 source release above.
+
 ## Version 1.3.31
 
 Source release: IPP defaults to 600 dpi; 1200 dpi is enabled only with PJL confirmation, sufficient PSRAM and PCL XL/PostScript. 300 dpi is no longer advertised or accepted. The verified dual-core IPP design retains accelerated lossless Flate, 8 KiB output blocks, 32/64 KiB PSRAM input/output queues and a 4 KiB DMA allocation fallback. PCL5/XL DeltaRow reverts to the 1.3.29 scalar scan after physical timing showed a regression in 1.3.30. JPEG remains removed; the compressed PCL XL band remains 32 KiB. [Test results](IPP_DELTA_ROLLBACK_TEST.md).
@@ -131,7 +154,7 @@ The portal password does not protect port 631.
 
 Open /supplies or the Supplies link on the dashboard. Manual refresh reads USB only when no print job is active. HP EWS XML uses a separate vendor-specific interface FF/01/01; Canon IVEC reads the printer bulk IN without sending a command (protocol approach from [ngxson/esp32-usb-to-airprint](https://github.com/ngxson/esp32-usb-to-airprint), MIT). Background supply polling is off by default and can be enabled in Smart Home. Unknown values remain unknown. This is diagnostic support only: Canon BJL raster printing is not implemented. See [SUPPLIES_TEST.md](SUPPLIES_TEST.md).
 
-Menu previews reconstructed from firmware HTML with CP2025 and P2015d example data (not live device screenshots):
+1.3.31 menu previews reconstructed from firmware HTML with CP2025 and P2015d example data (not live device screenshots):
 
 ![AirPrint / IPP](Portal-airprint-EN-preview.png)
 

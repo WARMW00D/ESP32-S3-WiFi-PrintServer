@@ -166,8 +166,14 @@ class RasterPipeline {
         if(!cooperate()){ok=false;break;}
         if(!drain()){ok=false;break;}
         {RasterMeasure t(stats.feed);
+#if MOBILE_PRINT_STREAM_ACCEL
+          size_t consumed=0;
+          ok=raster_.feedBlock(p+i,n-i,consumed);
+          i+=consumed;
+#else
           do {if(!raster_.feed(p[i++])){ok=false;break;}}
           while(i<n&&!raster_.pending());
+#endif
         }
       }
       input.consume();

@@ -1,3 +1,4 @@
-ESP32-S3-PrintServer — 1.3.31
+ESP32-S3-PrintServer — 1.3.33
 User-validated source release / проверенная версия исходников
-Сборка: README_ru.md / Build: README.md.
+Build: README.md / README_ru.md
+Test: S3_SIZE_TEST.md

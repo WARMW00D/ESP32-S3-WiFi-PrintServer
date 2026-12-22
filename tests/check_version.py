@@ -16,7 +16,8 @@ assert not re.search(r"\bV?\d+\.\d+\.\d+\b", intro), "Hardcoded version in sketc
 dashboard = root / "DashboardHtml.h"
 if not dashboard.exists():
     dashboard = sketch
-assert ')HTML" PRINTSERVER_VERSION R"HTML(' in dashboard.read_text()
+assert '@PRINTSERVER_VERSION@' in (root/'portal/dashboard.html').read_text()
+assert 'versionMatches(PRINTSERVER_VERSION,"'+version+'")' in dashboard.read_text()
 for name in ("README.md", "README_ru.md"):
     assert version in "\n".join((root / name).read_text().splitlines()[:25]), name
 print("Portal and release metadata version:", version)

@@ -50,13 +50,14 @@ static uint16_t wait(Server& s,std::shared_ptr<Socket> p){
   for(unsigned i=0;i<500000&&p->open;++i)poll(s);
   assert(!p->open);std::string r(p->output.begin(),p->output.end());size_t i=r.find("\r\n\r\n");assert(i!=std::string::npos);return be16(p->output.data()+i+6);
 }
-static void compare(Server& s,const std::vector<uint8_t>& doc,OutputLanguage lang,const char* fmt,unsigned dpi,bool chunk){
+static void compare(Server& s,const std::vector<uint8_t>& doc,OutputLanguage lang,const char* fmt,unsigned dpi,bool chunk,size_t maxRead=SIZE_MAX){
   PwgRaster r(collect);r.setLanguage(lang);r.setFormat(!strcmp(fmt,"image/urf"));r.setColor(true);r.setResolutionMask(6);
   reference.clear();sent.clear();writes=flushes=0;
   for(uint8_t b:doc){while(r.pending())assert(r.drain());assert(r.feed(b));}
   while(r.pending())assert(r.drain());
   assert(r.finish());
-  assert(wait(s,enqueue(PrintJob,doc,chunk,0,fmt,dpi))==Ok);
+  auto socket=enqueue(PrintJob,doc,chunk,0,fmt,dpi);socket->maxRead=maxRead;
+  assert(wait(s,socket)==Ok);
   assert(sent==reference&&writes==r.outputWrites()&&flushes==1&&!s.busy()&&!active);
   printf("PASS dual %s %u dpi %s: %zu bytes, %u blocks, exact stream\n",outputLanguageName(lang),dpi,chunk?"chunked":"fixed",sent.size(),writes);
 }
@@ -98,4 +99,15 @@ int main(int argc,char** argv){
   assert(wait(s,enqueue(SendDocument,doc,true,jobs,fmt,dpi))==Ok);
   assert(sent==reference&&!active&&!s.busy());
   puts("PASS cancel, USB failure, truncated raster, next job, CreateJob/SendDocument");
+  compare(s,doc,OutputLanguage::PostScript,fmt,dpi,true,7);
+  puts("PASS chunked input with short socket reads (7 bytes)");
+  auto invalid=enqueue(PrintJob,doc,true,0,fmt,dpi);
+  invalid->input[invalid->input.size()-2]='X'; // malformed final trailer terminator
+  for(unsigned i=0;i<500000&&invalid->open;++i)poll(s);
+  assert(!invalid->open);
+  const std::string badResponse(invalid->output.begin(),invalid->output.end());
+  assert(badResponse.find("HTTP/1.1 400 Bad Request")==0);
+  assert(!s.busy()&&!active);
+  puts("PASS malformed chunk framing");
+
 }
