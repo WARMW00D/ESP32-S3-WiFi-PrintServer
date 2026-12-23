@@ -72,6 +72,13 @@
 #include "PortalPacked.h"
 #include <esp_heap_caps.h>
 #include <stdlib.h>
+// Optional legacy WPA2-Enterprise PEAP/TLS 1.0 compatibility (e.g. old Cisco ACS).
+// Disabled by default; install ChulaWiFi separately before enabling.
+// #define USE_LEGACY_EAP_TLS
+#ifdef USE_LEGACY_EAP_TLS
+#include <ChulaWiFi.h>
+#endif
+
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <ESPmDNS.h>
@@ -2941,6 +2948,9 @@ void setup() {
   Serial.begin(115200);
   delay(500);
   Serial.println("\n\n=== ESP32 Print Server (WiFi -> USB) ===");
+#ifdef USE_LEGACY_EAP_TLS
+  Serial.printf("[WiFi] Legacy EAP TLS build: %s\n", ChulaWiFiClass::tlsInfo());
+#endif
 
   pixel.begin();
   pixel.setBrightness(RGB_BRIGHTNESS);
