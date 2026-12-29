@@ -1,5 +1,7 @@
 # ESP32-S3-PrintServer
 
+🇬🇧 English | [🇷🇺 Русский](README_ru.md)
+
 ## Version 1.3.33 — stable source release (2026-12-22)
 
 Compact PJL parser, shared decimal formatting and PackBits, offline packed dashboard, consistent blue action buttons across portal pages. No features or USB behavior removed. Existing 1.3.32 streaming acceleration, 600/1200 dpi profile and dual-core pipeline preserved. [Test instructions](S3_SIZE_TEST.md). User build and USB delivery verified on ESP32-S3 (8 MB PSRAM) + HP CP2025. All three 600 dpi RGB IPP jobs completed successfully.
@@ -54,8 +56,6 @@ PCL 5 at 1200 dpi is correctly rejected. CP2025: Microsoft IPP, RAW and LPR also
 [Changelog](CHANGELOG.md). User-validated source release; no prebuilt binary. Canon hardware and Apple-device printing remain unverified.
 
 Host tests: pipeline and 1200 dpi exact-pixel checks pass. Legacy tests/run.sh still fails a fixed compression-mode assertion on an all-white 300 dpi raster; the user-tested firmware is unchanged.
-
-[Русская версия](README_ru.md)
 
 Turn a plain USB printer into a WiFi network printer using an ESP32-S3 as a
 USB Host bridge — no Raspberry Pi, no dedicated PC required.
